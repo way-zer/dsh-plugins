@@ -1,0 +1,92 @@
+# Changelog
+
+All notable changes to `dsh-memory` are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] — 2026-11-28
+
+First public release. The plugin is feature-complete for its scope: an
+index-based Markdown memory of long-term experience with a plugin-owned write
+path and one memory snapshot per context epoch.
+
+### Changed
+
+- The injected snapshot header no longer claims that it refreshes when memory
+  files change and no longer points at the generic file tools. It now names
+  `memory_write` / `memory_edit` / `memory_delete` and calls itself a starting
+  map whose current state must be read from `MEMORY.md`. This matches the
+  one-shot snapshot semantics and the sandbox-free write path.
+- The guidance no longer says memory is "not written by a tool" (it is written
+  by this plugin's `memory_*` tools).
+- Packaging metadata for a public release: `version` 1.0.0, `private` removed,
+  `engines.dsh` range, keywords, author, `LICENSE`, this changelog.
+- Documentation drift fixed: README test count, DESIGN §4.2 snapshot content,
+  §6 registration order, and the §8 trade-off table now describe the v0.6+
+  one-shot default correctly.
+
+## [0.6.2] — 2026-11-24
+
+### Fixed
+
+- The snapshot is re-sent after a compaction (`/compact`) that shadowed it.
+  `compaction/end` is now the trigger: `/compact` replaces surface nodes in the
+  same agent and never fires `agent/created`, so the session-start hook alone
+  could not see it.
+
+## [0.6.0] — 2026-11-23
+
+### Changed
+
+- `snapshot: "once"` is the default: the snapshot is injected as one
+  `agent.inject()` message per context epoch (session start, and again only
+  when a compaction dropped it). File changes never re-inject it, so the
+  request prefix stays byte-stable between compactions.
+- The one-shot decision is read from the session itself (`session.surface`
+  plus `agent.inbox`), not from a plugin cache, so resume / re-activation /
+  fork with the message still on the surface do not duplicate it.
+- `snapshot: "stable"` and `snapshot: "per-turn"` remain available as legacy
+  live runtime-context modes.
+
+## [0.5.0] — 2026-10-23
+
+### Added
+
+- `daily/YYYY-MM-DD.md` running journal: append-only, shared with `pi-memory`,
+  searchable, never injected.
+
+## [0.4.0] — 2026-10-23
+
+### Removed
+
+- The scratchpad / cross-session TODO surface. Memory stores long-term
+  experience only; in-session tasks belong to the session's own todo surface.
+
+## [0.3.1] — 2026-10-23
+
+### Changed
+
+- Raised the injection budgets: 10 000 characters / 300 lines for the index and
+  18 000 characters for the whole context (the index grew after the memory
+  directory was shared with `pi-memory`).
+
+## [0.2.0] — 2026-10-23
+
+### Added
+
+- Bundle packaging (`dsh.bundle.patch` + `cordis.patch.yml`) and installation as
+  a profile bundle.
+- Plugin-owned write path: `memory_write`, `memory_edit`, `memory_delete`
+  (Host `node:fs`, contained to the memory directory), so any session file
+  policy can maintain `~/.dsh/memory`.
+- `memory_search` (local find/grep) and `memory_status`.
+- `systemPrompt` guidance and the injected memory snapshot.
+
+## [0.1.0] — 2026-10-22
+
+### Added
+
+- Initial Host plugin: `MEMORY.md` index + topic files, context injection, and
+  the first tool set.
+
+[1.0.0]: https://github.com/way-zer/dsh-memory/releases/tag/v1.0.0

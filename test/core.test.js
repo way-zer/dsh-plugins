@@ -1,0 +1,240 @@
+/**
+ * Unit tests for dsh-memory core (index/topic layout, writes, context).
+ * Run: node --test dsh-memory/test/core.test.js
+ */
+
+import assert from "node:assert/strict"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
+import { after, describe, it } from "node:test"
+
+import * as core from "../lib/core.js"
+
+/** @type {string[]} */
+const tempDirs = []
+
+/** @returns {string} */
+function makeDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-memory-core-"))
+  tempDirs.push(dir)
+  return dir
+}
+
+after(() => {
+  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+describe("paths", () => {
+  it("resolves configDir > DSH_MEMORY_DIR > DSH_HOME/memory > ~/.dsh/memory", () => {
+    assert.equal(core.resolveMemoryDir({ configDir: "/a/b", env: { DSH_MEMORY_DIR: "/c", DSH_HOME: "/d" } }), path.resolve("/a/b"))
+    assert.equal(core.resolveMemoryDir({ env: { DSH_MEMORY_DIR: "/c", DSH_HOME: "/d" } }), path.resolve("/c"))
+    assert.equal(core.resolveMemoryDir({ env: { DSH_HOME: "/d" } }), path.resolve("/d/memory"))
+    assert.equal(core.resolveMemoryDir({ env: { HOME: "/home/u" } }), path.resolve("/home/u/.dsh/memory"))
+  })
+
+  it("derives the reserved file paths and creates the memory directory", () => {
+    const root = path.join(os.tmpdir(), `dsh-memory-paths-${process.pid}-${Date.now()}`)
+    const paths = core.memoryPaths(root)
+    assert.equal(paths.indexFile, path.join(root, "MEMORY.md"))
+    assert.equal(fs.existsSync(root), false)
+    core.ensureDirs(root)
+    assert.ok(fs.existsSync(root))
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+})
+
+describe("inventory", () => {
+  it("lists index, topics and nested files, skipping non-markdown/hidden/legacy/pi-owned files", () => {
+    const dir = makeDir()
+    fs.writeFileSync(path.join(dir, "MEMORY.md"), "# Memory index\n\n- [[pnpm]] — always pnpm\n")
+    fs.writeFileSync(path.join(dir, "pnpm.md"), "# pnpm\n\nalways pnpm\n")
+    // SCRATCHPAD.md belongs to pi-memory in a shared dir: never part of this surface.
+    fs.writeFileSync(path.join(dir, "SCRATCHPAD.md"), "# Scratchpad\n\n- [ ] fix auth\n")
+    fs.mkdirSync(path.join(dir, "sub"))
+    fs.writeFileSync(path.join(dir, "sub", "nested.md"), "# nested\n")
+    fs.mkdirSync(path.join(dir, "recovery"))
+    fs.writeFileSync(path.join(dir, "recovery", "old.json"), "{}")
+    fs.mkdirSync(path.join(dir, "daily"))
+    fs.writeFileSync(path.join(dir, "daily", "2026-10-22.md"), "journal")
+    fs.writeFileSync(path.join(dir, "ignored.txt"), "no")
+    fs.writeFileSync(path.join(dir, ".hidden.md"), "no")
+    fs.mkdirSync(path.join(dir, ".git"))
+    fs.writeFileSync(path.join(dir, ".git", "x.md"), "no")
+
+    const files = core.listMemoryFiles(dir)
+    assert.deepEqual(
+      files.map((file) => file.rel),
+      ["MEMORY.md", "pnpm.md", "sub/nested.md"],
+    )
+    assert.deepEqual(
+      files.map((file) => file.kind),
+      ["index", "topic", "topic"],
+    )
+
+    const inventory = core.memoryInventory(dir)
+    assert.equal(inventory.index.exists, true)
+    assert.equal(inventory.index.chars, "# Memory index\n\n- [[pnpm]] — always pnpm\n".length)
+    assert.deepEqual(inventory.topics.map((topic) => topic.name), ["pnpm.md", "sub/nested.md"])
+    assert.ok(inventory.topics.every((topic) => topic.updated.length === 16))
+    // Daily journal files stay out of the topic surface but are inventoried separately.
+    assert.equal(inventory.daily.files, 1)
+    assert.equal(inventory.daily.latest, "daily/2026-10-22.md")
+  })
+
+  it("changes the directory signature when files are added or resized", () => {
+    const dir = makeDir()
+    const empty = core.memorySignature(dir)
+    fs.writeFileSync(path.join(dir, "MEMORY.md"), "abc")
+    const withIndex = core.memorySignature(dir)
+    assert.notEqual(empty, withIndex)
+    fs.writeFileSync(path.join(dir, "MEMORY.md"), "abcdef")
+    assert.notEqual(core.memorySignature(dir), withIndex)
+  })
+})
+
+describe("preview", () => {
+  it("truncates by lines and characters in start/end/middle modes", () => {
+    const text = Array.from({ length: 10 }, (_, index) => `line ${index}`).join("\n")
+    const start = core.buildPreview(text, { maxLines: 3, mode: "start" })
+    assert.equal(start.preview, "line 0\nline 1\nline 2")
+    assert.equal(start.truncated, true)
+    const end = core.buildPreview(text, { maxLines: 3, mode: "end" })
+    assert.equal(end.preview, "line 7\nline 8\nline 9")
+    const middle = core.buildPreview(text, { maxLines: 3, mode: "middle" })
+    assert.match(middle.preview, /^line 0\n\.\.\. \(truncated\) \.\.\.\nline 9$/)
+    const chars = core.buildPreview("x".repeat(50), { maxLines: 5, maxChars: 10 })
+    assert.equal(chars.preview.length, 10)
+  })
+
+  it("renders labelled preview blocks and byte sizes", () => {
+    assert.equal(core.formatPreviewBlock("Topic", ""), "Topic: empty.")
+    assert.match(core.formatPreviewBlock("Topic", "a\nb"), /^Topic \(2 lines, 3 chars\)\n\na\nb$/)
+    assert.equal(core.formatBytes(999), "999 B")
+    assert.equal(core.formatBytes(2048), "2.0 KB")
+    assert.equal(core.formatBytes(3 * 1024 * 1024), "3.0 MB")
+  })
+})
+
+describe("context injection", () => {
+  it("returns an empty string for an empty memory directory", () => {
+    const dir = makeDir()
+    assert.equal(core.buildMemoryContext(dir), "")
+  })
+
+  it("injects the index and topic listing, and never pi's scratchpad", () => {
+    const dir = makeDir()
+    fs.writeFileSync(path.join(dir, "MEMORY.md"), "# Memory index\n\n## Prefs\n- [[pnpm]] — always pnpm #preference\n")
+    fs.writeFileSync(path.join(dir, "pnpm.md"), "# pnpm\n\nalways pnpm, never npm\n")
+    fs.writeFileSync(path.join(dir, "SCRATCHPAD.md"), "# Scratchpad\n\n- [ ] fix auth\n- [x] done item\n")
+
+    const context = core.buildMemoryContext(dir)
+    assert.match(context, /Memory dir: `.*dsh-memory-core-/)
+    assert.match(context, /## Memory/)
+    assert.match(context, /### MEMORY\.md \(index\)/)
+    assert.match(context, /\[\[pnpm\]\]/)
+    assert.match(context, /### Topic files/)
+    assert.match(context, /pnpm\.md \(\d+ B, updated \d{4}-\d{2}-\d{2} \d{2}:\d{2}\)/)
+    assert.doesNotMatch(context, /Scratchpad/)
+    assert.doesNotMatch(context, /fix auth/)
+  })
+
+  it("caps the total context and shows a truncation marker", () => {
+    const dir = makeDir()
+    fs.writeFileSync(path.join(dir, "MEMORY.md"), "# index\n" + "x".repeat(20000))
+    const context = core.buildMemoryContext(dir, { limits: { ...core.LIMITS, contextMaxChars: 500 } })
+    assert.ok(context.length <= 500)
+    assert.match(context, /truncated/)
+  })
+
+  it("points at the memory tools and a starting map instead of a refresh on file changes", () => {
+    const dir = makeDir()
+    fs.writeFileSync(path.join(dir, "MEMORY.md"), "# Memory index\n\n- [[pnpm]] — always pnpm\n")
+    const context = core.buildMemoryContext(dir)
+    // v0.6 injects the snapshot once per context epoch and owns the write path:
+    // the header must not tell the model to use the generic file tools or that
+    // the snapshot refreshes when files change.
+    assert.match(context, /memory_write/)
+    assert.match(context, /memory_edit/)
+    assert.match(context, /starting map/)
+    assert.match(context, /read `MEMORY\.md`/)
+    assert.doesNotMatch(context, /refreshes when memory files change/)
+    assert.doesNotMatch(context, /Edit these files directly with your file\s+tools/)
+  })
+})
+
+describe("memory file writes", () => {
+  it("writes, edits and deletes memory files", () => {
+    const dir = makeDir()
+
+    const created = core.writeMemoryFile(dir, "MEMORY.md", "# Memory index\n")
+    assert.equal(created.rel, "MEMORY.md")
+    assert.equal(created.created, true)
+    assert.equal(created.bytes, Buffer.byteLength("# Memory index\n", "utf8"))
+    assert.equal(fs.readFileSync(path.join(dir, "MEMORY.md"), "utf8"), "# Memory index\n")
+
+    const nested = core.writeMemoryFile(dir, "topics/pnpm.md", "# pnpm\n\nalways pnpm\n")
+    assert.equal(nested.created, true)
+    assert.equal(nested.rel, "topics/pnpm.md")
+
+    const edited = core.editMemoryFile(dir, "topics/pnpm.md", "always pnpm", "always pnpm, never npm")
+    assert.equal(edited.replaced, 1)
+    assert.match(fs.readFileSync(path.join(dir, "topics/pnpm.md"), "utf8"), /never npm/)
+
+    const replaced = core.writeMemoryFile(dir, "topics/pnpm.md", "# pnpm\n")
+    assert.equal(replaced.created, false)
+    assert.ok(replaced.previousBytes > 0)
+
+    const deleted = core.deleteMemoryFile(dir, "topics/pnpm.md")
+    assert.equal(deleted.rel, "topics/pnpm.md")
+    assert.equal(fs.existsSync(path.join(dir, "topics/pnpm.md")), false)
+    assert.throws(() => core.deleteMemoryFile(dir, "topics/pnpm.md"), /does not exist/)
+  })
+
+  it("appends daily journal entries and keeps them out of the topic surface", () => {
+    const dir = makeDir()
+    const first = core.writeMemoryFile(dir, "daily/2026-10-23.md", "## 10:00 — decision\n\nuse pnpm\n", { append: true })
+    assert.equal(first.created, true)
+    assert.equal(core.readFileSafe(path.join(dir, "daily", "2026-10-23.md")), "## 10:00 — decision\n\nuse pnpm\n")
+
+    const second = core.writeMemoryFile(dir, "daily/2026-10-23.md", "## 11:00 — lesson\n\nbind mounts survive pack\n", { append: true })
+    assert.equal(second.created, false)
+    const content = core.readFileSafe(path.join(dir, "daily", "2026-10-23.md"))
+    assert.match(content, /use pnpm[\s\S]*bind mounts survive pack/)
+
+    // Daily files are never listed as topics and never injected, but they are counted and searchable.
+    assert.deepEqual(core.listMemoryFiles(dir), [])
+    assert.deepEqual(core.listDailyFiles(dir).map((file) => file.rel), ["daily/2026-10-23.md"])
+    const inventory = core.memoryInventory(dir)
+    assert.equal(inventory.daily.files, 1)
+    assert.equal(inventory.daily.latest, "daily/2026-10-23.md")
+    assert.doesNotMatch(core.buildMemoryContext(dir), /bind mounts survive pack/)
+  })
+
+  it("requires exactly one match unless replaceAll is set", () => {
+    const dir = makeDir()
+    core.writeMemoryFile(dir, "x.md", "a\n(needle)\nb\n(needle)\n")
+    assert.throws(() => core.editMemoryFile(dir, "x.md", "needle", "pin"), /occurs 2 times/)
+    const all = core.editMemoryFile(dir, "x.md", "needle", "pin", { replaceAll: true })
+    assert.equal(all.replaced, 2)
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, "x.md"), "utf8"), /needle/)
+    assert.throws(() => core.editMemoryFile(dir, "x.md", "absent", "x"), /not found/)
+    assert.throws(() => core.editMemoryFile(dir, "missing.md", "a", "b"), /does not exist/)
+  })
+
+  it("keeps every write inside the managed memory surface", () => {
+    const dir = makeDir()
+    for (const bad of ["../escape.md", "/etc/passwd.md", "x.txt", " ", "a\0b.md", "daily/notes.md", "daily/2026-10-22.txt", "daily/sub/2026-10-22.md"]) {
+      assert.throws(() => core.resolveMemoryFile(dir, bad), core.MemoryFileError, `expected ${JSON.stringify(bad)} to be refused`)
+    }
+    // Valid daily entries are the one allowed subdirectory shape.
+    assert.equal(core.resolveMemoryFile(dir, "daily/2026-10-23.md").rel, "daily/2026-10-23.md")
+    // pi-memory owns SCRATCHPAD.md in a shared directory.
+    assert.throws(() => core.resolveMemoryFile(dir, "SCRATCHPAD.md"), /pi-memory/)
+    // A symlink inside the memory dir must not redirect a write outside it.
+    const outside = makeDir()
+    fs.symlinkSync(outside, path.join(dir, "link"))
+    assert.throws(() => core.resolveMemoryFile(dir, "link/escape.md"), /resolves outside/)
+    assert.equal(core.resolveMemoryFile(dir, "topic.md").rel, "topic.md")
+  })
+})
