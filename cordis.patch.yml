@@ -1,22 +1,13 @@
 # dsh-memory bundle patch.
 #
-# Inserts one Host plugin row. The plugin reads its configuration from the row
-# `config` below; every key is optional (see README.md "Configuration").
+# Inserts one Host plugin row. Every config key is optional (see README.md
+# "Configuration").
 #
-# v0.6 defaults: memory dir `$DSH_HOME/memory` (usually `~/.dsh/memory`),
-# `snapshot: once` — the index snapshot is injected exactly once per session (at
-# session start) and file changes never re-inject it; no TODO list/scratchpad, no
-# qmd, no external search engine. `snapshot: stable|per-turn` restores the older
-# live runtime-context behaviour.
-#
-# Example (copy into this file, restart/HMR applies it):
-#
-#   - insert:
-#       - id: dsh-memory
-#         name: dsh-memory
-#         config:
-#           memoryDir: ~/.dsh/memory
-#           snapshot: once
+# Defaults: memory dir `$DSH_HOME/memory` (usually `~/.dsh/memory`),
+# `snapshot: once` — the index snapshot is injected once per context epoch (at
+# session start, and again only after a compaction dropped it); file changes
+# never re-inject it. `snapshot: stable|per-turn` selects the legacy live
+# runtime-context behaviour.
 #
 # Writes go through the plugin's own `memory_*` tools (`node:fs` in the Host
 # process), so `~/.dsh/memory` works under any session file policy.

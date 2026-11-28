@@ -39,7 +39,8 @@
  *      `memory_search` (local find/grep) and `memory_status`
  *      (paths/inventory/config).
  *
- * There is no qmd, no embeddings, no background indexer and no network access.
+ * There is no external search engine, no embeddings, no background indexer and
+ * no network access.
  * Configuration comes from the bundle patch row (see README.md).
  *
  * @module dsh-memory
@@ -135,8 +136,8 @@ function guidanceText(config) {
 
 /**
  * Normalize the bundle row config.
- * Unknown keys are ignored (older configs may still carry qmd settings);
- * invalid known values fall back to defaults and are reported through `warn`.
+ * Unknown keys are ignored. Invalid known values fall back to defaults and are
+ * reported through `warn`.
  *
  * @param {unknown} raw row `config` object from `cordis.patch.yml`
  */

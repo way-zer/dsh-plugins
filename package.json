@@ -1,7 +1,7 @@
 {
   "name": "dsh-memory",
   "version": "1.0.0",
-  "description": "Index-based plain-Markdown memory of long-term experience for DSH: MEMORY.md index + topic files + daily journal, a sandbox-free write path, local find/grep search, and a ONE-SHOT memory snapshot per session (file changes never re-inject it)",
+  "description": "Index-based plain-Markdown memory of long-term experience for DSH: MEMORY.md index + topic files + daily journal, a sandbox-free write path, local find/grep search, and a ONE-SHOT memory snapshot per context epoch (file changes never re-inject it)",
   "type": "module",
   "main": "index.js",
   "exports": {

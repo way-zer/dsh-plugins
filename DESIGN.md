@@ -1,6 +1,6 @@
 # dsh-memory 设计说明
 
-> 本文描述 `~/.dsh/plugins/dsh-memory/` **当前代码**的设计，与实现一一对应（维护方式见 §12）。
+> 本文描述本仓库**当前代码**的设计，与实现一一对应（维护方式见 §12）。
 > 不记录版本差异或变更历史；改动代码时同步更新本文。
 
 ---
@@ -12,14 +12,14 @@ dsh-memory 是 DSH 的 Host-only 插件，为同一 profile 下的所有会话�
 
 - `MEMORY.md`：**索引**，一行一个主题（`- [[topic-slug]] — 一句话摘要 #tag`）；
 - `<topic-slug>.md`：每个主题一个文件，细节在这里；
-- `daily/<YYYY-MM-DD>.md`：可选的**流水日志**（append-only，共享 pi-memory；不注入、按需读/搜）。
+- `daily/<YYYY-MM-DD>.md`：可选的**流水日志**（append-only；可与 pi-memory 共用；不注入、按需读/搜）。
 
 记忆只存**长期经验**（决策、教训、偏好、可复用配方）。它**不是**跨会话 TODO：每个活有自己的
 session，会话内待办属于该 session 自己的 todo 面；因此本插件不提供 scratchpad，也不做进度记录。
 流水日志允许存在，但入选标准同样是**长期价值**（决策、结论、证据路径、教训），不是逐轮回放。
 使用节奏：**干活中先把当天经验/证据 append 到 `daily/<date>.md`；任务收尾、用户确认没问题后，
 再花时间沉淀**——把其中有长期价值的内容 promote 到主题文件 + 索引行，并删掉不再需要的；
-不要在干活中途重构记忆结构。若记忆目录与 `pi-memory` 共用（本机就是这样），
+不要在干活中途重构记忆结构。若记忆目录与 `pi-memory` 共用（软链或同一路径），
 `SCRATCHPAD.md` 是 pi 的文件、本插件忽略且拒绝写入；`daily/` 是两边共用的日志。
 
 四条设计原则（后续所有决策都由此推导）：
@@ -36,7 +36,7 @@ session，会话内待办属于该 session 自己的 todo 面；因此本插件�
 4. **少基础设施**：零第三方依赖、无构建、无外部进程、无网络、无后台索引器；检索是本地
    find/grep。安装即用，行为只取决于磁盘上的文件。
 
-背景：思路源自 pi 的 `pi-memory` 扩展，但当前实现是独立设计，不保留其 qmd 搜索引擎、
+背景：思路源自 pi 的 `pi-memory` 扩展，但当前实现是独立设计，不保留其外部搜索引擎、
 恢复记录和退出总结；流水日志只保留「按日 append 的 Markdown」这一点。
 
 ---
@@ -58,10 +58,10 @@ dsh-memory/
   scripts/check-contracts.mjs
 ```
 
-- `index.js` 依赖 DSH 服务：`tools`、`systemPrompt`、`fs`（`inject` 声明）。不 import 任何
+- `index.js` 依赖 DSH 服务：`tools`、`systemPrompt`、`fs`、`agents`（`inject` 声明）。不 import
   任何宿主侧包，工具定义直接写 raw JSON Schema。
 - `lib/core.js` 与 `lib/search.js` 不依赖 DSH，只 import `node:fs` / `node:path`，可独立测试。
-- profile 以 pnpm `link:` 方式安装本目录；row id `dsh-memory`，entry id 为 `include:dsh-memory`。
+- 开发时 profile 可用 pnpm `link:` 安装本目录；row id `dsh-memory`，entry id 为 `include:dsh-memory`。
 
 ---
 
@@ -84,7 +84,7 @@ dsh-memory/
 - 空记忆目录是合法状态：注入一个最小上下文（只含目录路径与"还没有记忆"提示），
   保证模型知道该往哪写。
 - `daily/` 只接受「一层、文件名为 `YYYY-MM-DD.md`」的形状；它不进入主题面（不注入、不列 topic），
-  但 `memory_search` 会搜、`memory_status` 会报最新一篇。`recovery/` 仍完全忽略（迁移见 README）。
+  但 `memory_search` 会搜、`memory_status` 会报最新一篇。`recovery/` 仍完全忽略。
 
 ### 3.2 文件发现与指纹
 
@@ -144,7 +144,7 @@ dsh-memory/
 | 贡献 | 注册 | 名称 / 顺序 | 说明 |
 |---|---|---|---|
 | 使用指引（静态） | `ctx.systemPrompt.section` | `dsh-memory:guidance`，order `sectionOrder`（默认 3200） | 说明索引约定、`memory_write` / `memory_edit` / `memory_delete` 写入流程，并说明不要在记忆目录用通用 `write` / `edit` |
-| 记忆快照（一次性） | `agent.inject(...)` @ `agent/created` | 消息 `source.kind = "memory-snapshot"`、`form = "snapshot"`、`sections[0].name = "dsh-memory:snapshot"` | 每个会话**只注入一次**：目录路径 + 索引 + 主题清单（v0.6 起的默认 `snapshot: "once"`） |
+| 记忆快照（一次性） | `agent.inject(...)` @ `agent/created` / `compaction/end` | 消息 `source.kind = "memory-snapshot"`、`form = "snapshot"`、`sections[0].name = "dsh-memory:snapshot"` | 每个 context epoch 注入一次（默认 `snapshot: "once"`）：目录路径 + 索引 + 主题清单 |
 | 记忆快照（legacy 动态） | `ctx.systemPrompt.context` | `dsh-memory:snapshot`，order `contextOrder`（默认 150），`required: true` | 仅 `snapshot: "stable" \| "per-turn"` 时注册；每次文本变化重新注入 |
 
 两者都设 `interpolate: false`：记忆是用户自由文本，不能把 `{{...}}` 当 prompt 变量插值
@@ -158,7 +158,7 @@ dsh-memory/
    "起始地图"说明（写用 `memory_write` / `memory_edit` / `memory_delete`；需要当前状态时读
    `MEMORY.md`，不要把快照当实时视图）；
 2. `### MEMORY.md (index)`：索引原文，上限 `LIMITS.indexMaxChars = 10000` 字符 /
-   `indexMaxLines = 300` 行，中间截断（2026-10-23 起与 pi 共用记忆目录，索引变长，故放宽）；
+   `indexMaxLines = 300` 行，中间截断（与 pi 共用目录时索引可能较长，故放宽）；
 3. `### Topic files`：`- <rel> (<大小>, updated <YYYY-MM-DD HH:MM>)`，最多
    `topicListMaxFiles = 40` 个，超出提示剩余数量；
 4. 总上限 `LIMITS.contextMaxChars = 18000` 字符，超出则中间截断。
@@ -167,16 +167,16 @@ dsh-memory/
 空目录（无索引、无主题）时返回空字符串；`index.js` 的 `renderSnapshot` 会改为
 注入最小上下文（目录路径 + 空状态提示），保证模型知道写入位置。
 
-### 4.3 每 epoch 一次：快照只在"模型手里没有它"时注入（v0.6）
+### 4.3 每 epoch 一次：快照只在"模型手里没有它"时注入
 
-`snapshot: "once"` 是默认。快照不是 runtime-context 贡献，而是在 `agent/created` 时
-**一次性 `agent.inject()`** 成一条 user 消息（`source.kind = "memory-snapshot"`，
+`snapshot: "once"` 是默认。快照不是 runtime-context 贡献，而是在 `agent/created`（以及压缩后的
+`compaction/end`）时**一次性 `agent.inject()`** 成一条 user 消息（`source.kind = "memory-snapshot"`，
 `form = "snapshot"`）。是否需要注入由**会话自身**判定——`session.surface.nodes` 里最近
 一条 `user/message` 的 source kind，加上 `agent.inbox` 里待投递的消息——不靠插件内存
 缓存：
 
 - resume / 重新激活 / fork（消息仍在 surface 上）→ 不再注入；
-- 记忆文件变化（自己的工具、`fs/observed`、其它会话、外部编辑器）→ **不再注入**；
+- 记忆文件变化（插件工具、其它会话、外部编辑器）→ **不再注入**；
 - **压缩把该消息 shadow 掉 → 压缩结束（`compaction/end`）后立刻再注入一次**（取当时磁盘状态）：
   与 harness 压缩后重建 system prompt 同理，不能让模型压缩后失去地图。注意 `/compact` 走
   `compaction.compactNow()`，是同一 agent 的 maintenance 任务，**不会触发 `agent/created`**，
@@ -195,9 +195,9 @@ dsh-memory/
 
 ### 4.4 何时重建快照（legacy checkpoint 模式）
 
-以下只适用于 `snapshot: "stable" | "per-turn"`（v0.6 起为显式选项；`once` 模式只在
-`agent/created` 时刷新一次文本，之后不再刷新）。快照由 `index.js` 的
-`createSnapshotStore(text, signature, dirty)` 管理：
+以下只适用于 `snapshot: "stable" | "per-turn"`。`once` 模式下，快照文本只在每次
+投递前（`agent/created`、`compaction/end`）按当时磁盘状态重建，其余时间不重建。
+legacy 模式的快照由 `index.js` 的 `createSnapshotStore(config, log)` 管理：
 
 | 触发 | 行为 | 原因 |
 |---|---|---|
@@ -211,7 +211,7 @@ dsh-memory/
 
 实现要点：
 
-- `fs/observed` 对读取也会触发；由于 §4.3 的内容寻址，读到文件后的重建会产生相同文本，
+- `fs/observed`（仅 legacy 模式）对读取也会触发；由于 §4.3 的内容寻址，读到文件后的重建会产生相同文本，
   DSH 去重后不会产生新消息，因此读操作不会造成上下文膨胀（只有一次目录扫描成本）。
 - 指纹检测是每个 assembly 一次 `readdir + stat`（文件数量级为十几），成本可忽略；
   相比 `fs.watch` 更简单，也不会漏掉 NFS 等场景的事件。
@@ -268,8 +268,9 @@ Host 插件不受会话文件沙箱约束（插件进程以用户身份直接写
 代价是插件自己要负责路径 containment 与原子写（已实现并有测试）；收益是「放行一个目录」变成
 了插件的局部能力，而不是整个会话的全局放宽。
 
-仍保留的通用写入路径：full-access 会话用 `write` / `edit` 直接改记忆文件也可以，`fs/observed`
-会让快照跟上；但 guidance 引导模型优先用 `memory_*` 工具，保证任何会话行为一致。
+仍保留的通用写入路径：full-access 会话可以直接用 `write` / `edit` 改记忆文件；legacy 模式下
+`fs/observed` 会让 runtime-context 快照跟上，`once` 模式不会再注入，需要当前状态时读文件。
+guidance 仍引导模型优先用 `memory_*` 工具，保证任何会话行为一致。
 
 ---
 
@@ -282,12 +283,13 @@ Host 插件不受会话文件沙箱约束（插件进程以用户身份直接写
 3. `ctx.effect(() => ctx.systemPrompt.section(...))` 注册静态指引；
 4. 仅 legacy 模式（`snapshot: "stable" | "per-turn"`）注册：`ctx.effect(() => ctx.systemPrompt.context(...))` 动态快照；
 5. `ctx.effect(() => registerTools(...))` 注册 5 个工具（返回 disposer 数组）；
-6. `ctx.on("agent/created", …)`、`ctx.on("fs/observed", …)`、`ctx.on("session/event", …)`。
+6. `ctx.on("agent/created", …)`（两种模式）；`ctx.on("fs/observed", …)` 仅 legacy；
+   `ctx.on("session/event", …)`（`once` 监听 `compaction/end`，legacy 标脏）。
 
 - 所有注册都挂在插件 fiber 的 effect / listener 上，插件卸载时自动解除；没有 timer、子进程、
   后台任务需要额外清理。
 - 插件是 profile 级全局注册：同一进程内所有会话（含 subagent/teammate）共享同一记忆目录与
-  同一份快照文本；每会话首次快照各自 append 一次，内容相同不放大成本。
+  同一份快照文本；每个新会话各自注入一次，内容相同不放大成本。
 - 如需限制子 agent 写入，可在 `agent/created` 中用 `agent.ctx` + `ctx.tools.restrict()` 收紧；
   当前版本不做。
 
@@ -300,13 +302,12 @@ Host 插件不受会话文件沙箱约束（插件进程以用户身份直接写
 | 键 | 类型 | 默认 | 说明 |
 |---|---|---|---|
 | `memoryDir` | string | `$DSH_HOME/memory` | 记忆目录；支持 `~` |
-| `snapshot` | `"once"` \| `"stable"` \| `"per-turn"` | `once` | 快照投递策略：`once`=每会话一条（§4.3），另两个是 legacy 动态刷新（§4.4） |
-| `contextOrder` | number | `150` | 快照在 runtime context 中的位置 |
+| `snapshot` | `"once"` \| `"stable"` \| `"per-turn"` | `once` | 快照投递策略：`once`=每个 context epoch 一条（§4.3），另两个是 legacy 动态刷新（§4.4） |
+| `contextOrder` | number | `150` | legacy runtime-context 中快照的位置 |
 | `sectionOrder` | number | `3200` | 指引在 system prompt 中的位置 |
 
 优先级：row 配置 > 环境变量 `DSH_MEMORY_DIR` / `DSH_MEMORY_SNAPSHOT`。已知键值非法时
-`warn` 并使用默认值；未知键忽略（旧版本的 qmd 配置不会导致激活失败）。`DSH_MEMORY_DEBUG=1`
-打开 debug 日志。
+`warn` 并使用默认值；未知键忽略。`DSH_MEMORY_DEBUG=1` 打开 debug 日志。
 
 插件**不导出 `Config`**：Cordis 在插件没有 `Config` 时把 row config 原样传给 `apply`，因此
 插件自行归一化，避免为 schemastery 引入依赖。代价：Plugin Manager 没有设置表单，配置写
@@ -323,8 +324,8 @@ profile 的 `cordis.patch.yml`。
   拒绝都在插件内校验，不需要审批机制；
 - 若希望记忆随工作区走（多工作区各有一份），仍可把 `memoryDir` 指向工作区内路径，工具行为不变。
 
-full-access 会话仍可直接用 `write` / `edit` 改记忆文件（`fs/observed` 会刷新快照），但 guidance
-要求优先使用 `memory_*`，让所有会话走同一条路径。
+full-access 会话仍可直接用 `write` / `edit` 改记忆文件；legacy 模式下 `fs/observed` 会刷新
+快照，`once` 模式下不会重新注入。guidance 要求优先使用 `memory_*`，让所有会话走同一条路径。
 
 ---
 
@@ -332,9 +333,9 @@ full-access 会话仍可直接用 `write` / `edit` 改记忆文件（`fs/observe
 
 | 决策 | 选择 | 备选/理由 |
 |---|---|---|
-| 检索 | 本地 find/grep（`lib/search.js`） | qmd/向量/外部搜索引擎：对"索引+十几个主题文件"的规模过重，需装 CLI/建索引/模型下载；find/grep 永远与磁盘一致、零配置。语义检索的缺口由"先看索引、按主题读文件"补足 |
+| 检索 | 本地 find/grep（`lib/search.js`） | 外部搜索引擎/向量检索：对"索引+十几个主题文件"的规模过重，需装 CLI/建索引/模型下载；find/grep 永远与磁盘一致、零配置。语义检索的缺口由"先看索引、按主题读文件"补足 |
 | 记忆形态 | 索引 + 主题文件 | 追加式日记：随时间膨胀、结构退化、难以人工维护；索引强制摘要+指针，控制注入体积 |
-| 流水日志 | 可选的 `daily/YYYY-MM-DD.md`（append），只收长期价值，不注入 | 完全禁止日志：很多结论先以「当天发现/证据」出现，直接进主题文件偏重；日志作为暂存区，靠搜索与 promote 收口（pi 也共用同一目录） |
+| 流水日志 | 可选的 `daily/YYYY-MM-DD.md`（append），只收长期价值，不注入 | 完全禁止日志：很多结论先以「当天发现/证据」出现，直接进主题文件偏重；日志作为暂存区，靠搜索与 promote 收口 |
 | 写入路径 | 插件内 `memory_*` 工具（`node:fs` + containment） | agent 的文件工具：`workspace-write` 下工作区外被沙箱拒绝，`~/.dsh/memory` 无法维护（详见 §5.3）；代价是插件自己负责路径校验与原子写 |
 | 动态内容位置（默认） | `agent.inject` 一次性消息（每 context epoch 一条） | 塞进 system prompt 或每轮 runtime-context：破坏前缀稳定、会话日志堆积；inject 只在 epoch 边界投递 |
 | 动态内容位置（legacy） | `systemPrompt.context`（runtime context） | 仅显式 `snapshot: "stable" \| "per-turn"` 时保留；runtime context 由 DSH 负责持久化、去重、按变化追加 |
@@ -354,11 +355,11 @@ full-access 会话仍可直接用 `write` / `edit` 改记忆文件（`fs/observe
 - **集成**：`test/integration.test.js` 用 fake Cordis context 跑真实 `apply()`：注册 5 个
   工具且无 scratchpad 面、`memory_write`+`memory_edit` 写入后快照跟进、`mode:"append"` 写日志且
   不注入、越界/非 `.md`/`SCRATCHPAD.md`/非法 daily 名被拒、`memory_delete` 生效、空目录也给出路径、
-  外部创建/修改文件后注入出现、`fs/observed` 只对目录内文件生效、本地搜索（含 daily）、状态盘点
+  legacy 模式外部创建/修改文件后注入出现、`fs/observed` 只对目录内文件生效、本地搜索（含 daily）、状态盘点
   （含日志最新一篇）、卸载时注销全部注册。
 - **契约**：`scripts/check-contracts.mjs` 用已安装 harness 的 `assertSupportedJsonSchema`
   校验 5 个工具的 `parameters`/`output.schema` 与 prompt 贡献形状。
-- **实机**：安装后 `memory_write` / `memory_edit` / `memory_delete` / `memory_search` /
+- **手动验证**：安装后 `memory_write` / `memory_edit` / `memory_delete` / `memory_search` /
   `memory_status` 在任何 sandbox 档次的会话里都应可用（插件写不经过会话沙箱）。
 - 未覆盖：真实 `workspace-write` 会话里的端到端验证（机制上不经会话沙箱，工具测试已覆盖
   写逻辑）；多会话并发写同一文件的冲突策略（rename 原子，最后写入者胜）；大规模目录的性能

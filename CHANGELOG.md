@@ -4,6 +4,16 @@ All notable changes to `dsh-memory` are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Documentation cleanup: removed version-history and machine-specific notes
+  from `DESIGN.md`, shortened the README's snapshot and sharing sections, fixed
+  the stale `createSnapshotStore` signature, and corrected "once per session"
+  wording to "once per context epoch" in the manifest, locales, and patch
+  comments.
+
 ## [1.0.0] — 2026-11-28
 
 First public release. The plugin is feature-complete for its scope: an

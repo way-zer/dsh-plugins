@@ -9,11 +9,11 @@ made of ordinary Markdown files: one **index** (`MEMORY.md`), one file per
 not TODOs or progress: every task has its own session, so there is deliberately no
 cross-session checklist here. The daily journal may be written as a running log,
 but only entries with lasting value belong there. There is no memory database and
-no search engine: the plugin injects the index into context, offers local
-find/grep (index, topics and journal), and — because a session's file sandbox may
-forbid writes outside its workspace — owns the write path itself with
-`memory_write` / `memory_edit` / `memory_delete`, so every session can maintain
-the shared `~/.dsh/memory` regardless of its file policy.
+no embedding index: the plugin injects a one-shot snapshot of the index into
+context, offers local find/grep (index, topics and journal), and — because a
+session's file sandbox may forbid writes outside its workspace — owns the write
+path itself with `memory_write` / `memory_edit` / `memory_delete`, so every
+session can maintain the shared `~/.dsh/memory` regardless of its file policy.
 
 The idea descends from the `pi` extension `pi-memory`, but this implementation is
 intentionally smaller: no external search engine, no background indexer. The
@@ -36,9 +36,9 @@ agent ▸ pnpm add -D prettier
 
 ```text
 $DSH_HOME/memory/            # default: ~/.dsh/memory
-  MEMORY.md                  # the INDEX — the model maintains it with `memory_edit`
+  MEMORY.md                  # the INDEX — maintained with `memory_write` / `memory_edit`
   package-manager.md         # topic file: details of one topic
-  windows-vm-install.md      # topic file
+  deploy-runbook.md          # topic file
   daily/2026-10-23.md        # optional running journal (not injected; read on demand)
 ```
 
@@ -52,7 +52,7 @@ $DSH_HOME/memory/            # default: ~/.dsh/memory
 - [[editor]] — Neovim with LazyVim #preference
 
 ## Projects
-- [[windows-vm-install]] — Windows GPU-PV 装机流程、镜像打包与踩坑 #wingpu #lesson
+- [[deploy-runbook]] — release checklist and rollback steps #ops #recipe
 ```
 
 `[[package-manager]]` refers to `package-manager.md` in the same directory.
@@ -102,14 +102,12 @@ every target to the memory directory (relative `.md` names only, no `..`, no
 absolute paths, symlinks resolved before the containment check). Reads still use
 the normal `read` / `grep` tools.
 
-**No scratchpad.** In a directory shared with the sibling `pi-memory` agent,
-`SCRATCHPAD.md` belongs to pi; this plugin ignores and refuses to write it.
+**Shared directories.** In a directory shared with the sibling `pi-memory`
+agent, `SCRATCHPAD.md` belongs to pi; this plugin ignores and refuses to write it.
 In-session work items belong to that session's own todo surface, not to memory.
-
-**Daily journal.** `daily/YYYY-MM-DD.md` is a running, append-only log (shared with
-pi-memory in the shared directory). It is searchable and read on demand, never
-injected, and its bar is long-term value: record decisions, findings, evidence
-paths and lessons — not turn-by-turn narration.
+The daily journal (`daily/YYYY-MM-DD.md`) is an append-only running log,
+searchable and read on demand, never injected; its bar is long-term value —
+decisions, findings, evidence paths and lessons, not turn-by-turn narration.
 
 **Workflow.** While working, append the day's experience to `daily/<date>.md`.
 When a task wraps up and the user is satisfied, take the time to consolidate:
@@ -133,7 +131,7 @@ itself (the current surface plus the pending inbox), never a plugin cache:
 |-------|------------------------|
 | session starts (fresh) | one injected snapshot |
 | session resumes / re-activates / forks with the message still on the surface | **nothing** |
-| memory files change (own tools, `fs/observed`, another session, external editor) | **nothing** — file changes never re-inject |
+| memory files change (the memory tools, another session, an external editor) | **nothing** — file changes never re-inject |
 | compaction dropped the message from the surface | re-sent **right after the compaction ends** (`compaction/end`), with the current disk state — `/compact` replaces surface nodes in the same agent and never fires `agent/created`, so the event itself is the trigger |
 | the message sits in the inbox, not claimed yet (resumed idle session) | **nothing** — pending counts as "already there" |
 | a new, separate session starts | its own single snapshot (current disk state) |
@@ -144,10 +142,9 @@ a compaction. The guidance tells the model the snapshot is one-shot and that it
 must read the files when it needs the current state.
 
 **Legacy live modes.** `snapshot: "stable"` (checkpoint-refreshed runtime
-context) and `snapshot: "per-turn"` (re-rendered at every assembly) are still
-available for profiles that want the index in every request. They register the
-`dsh-memory:snapshot` runtime-context section and re-emit it whenever its text
-changes — which, with a shared memory directory, is every write by any session.
+context) and `snapshot: "per-turn"` (re-rendered at every assembly) remain for
+profiles that want the index in every request; they register the
+`dsh-memory:snapshot` runtime-context section instead of injecting a message.
 
 ## Configuration
 
@@ -170,33 +167,26 @@ Every key is optional; set it on the bundle row in `cordis.patch.yml`.
 | `DSH_MEMORY_DEBUG` | `1` | unset |
 
 The bundle row wins over the environment. Invalid known values fall back to the
-default with a `warn` log; unknown keys (e.g. old qmd settings) are ignored.
+default with a `warn` log; unknown keys are ignored.
 
 ### Writable memory directory
 
-Memory writes go through the plugin's own tools (`node:fs` in the Host process),
-so the default `~/.dsh/memory` works under every session file policy — a
-`workspace-write` session no longer needs `memoryDir` inside its workspace.
-What still matters is that the **Harness process** can write the directory (it
-belongs to the user running DSH) and that memory reads are unrestricted (reads
-are never sandboxed).
+Memory writes use the plugin's own tools (`node:fs` in the Host process), not the
+session sandbox, so the default `~/.dsh/memory` works under every file policy.
+The Harness process must be able to write the directory (it belongs to the user
+running DSH); reads are never sandboxed.
 
-`memoryDir` may be absolute or start with `~`. If the directory must stay inside
-a workspace for portability, point it there — the tools and the shared-snapshot
-logic work the same way.
+`memoryDir` may be absolute or start with `~`. Point it inside a workspace if the
+memory should travel with that workspace — the tools and snapshot logic work the
+same way.
 
-## Migration notes
+## Sharing the directory
 
-- **Legacy journal data**: an old journal-style `MEMORY.md` is still injected
-  (it is just Markdown); `daily/YYYY-MM-DD.md` files are now supported as the
-  running journal, while `recovery/` is ignored — those files stay on disk
-  untouched. Reorganize durable parts into topic files and a fresh index whenever
-  convenient (the agent can do it in-session).
-- **From `pi-memory`** (`~/.pi/agent/memory`): this plugin was derived from it
-  and can share the directory (for example by symlinking `~/.dsh/memory` to the
-  pi memory dir and merging the indexes). When sharing,
-  `SCRATCHPAD.md` is pi's file (ignored here) and `daily/` is a joint journal —
-  both agents append to the same date file.
+This plugin was derived from `pi-memory` (`~/.pi/agent/memory`) and can share a
+directory with it, for example by symlinking `~/.dsh/memory` to the pi memory
+directory and merging the indexes. When sharing, `SCRATCHPAD.md` is pi's file
+(ignored here) and `daily/` is a joint journal — both agents append to the same
+date file. `recovery/` is ignored and left untouched.
 
 ## Development
 

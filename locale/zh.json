@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "持久记忆",
-    "description": "索引式纯 Markdown 长期记忆：通过插件自带的 memory_write/memory_edit/memory_delete（不受会话文件沙箱限制）维护 MEMORY.md（索引）、主题文件与可选的 daily 流水日志（只收长期价值），本地 find/grep 搜索；记忆快照每个会话只注入一次，文件变化不会重复注入。"
+    "description": "索引式纯 Markdown 长期记忆：通过插件自带的 memory_write/memory_edit/memory_delete（不受会话文件沙箱限制）维护 MEMORY.md（索引）、主题文件与可选的 daily 流水日志（只收长期价值），本地 find/grep 搜索；记忆快照每个 context epoch 只注入一次（压缩丢弃后补发），文件变化不会重复注入。"
   }
 }
