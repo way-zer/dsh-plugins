@@ -7,53 +7,49 @@
  * raw ToolDefinition objects fails here instead of at profile activation time.
  *
  * Usage:
- *   node scripts/check-contracts.mjs [path-to-dsh-tools]
+ *   node scripts/check-contracts.mjs [path-to-dsh-tools | packages-root]
  *
- * Defaults to the packages of the currently installed harness (resolved from
- * the `dsh` binary on PATH or the known mise install layout).
+ * Defaults to the packages of the currently installed harness, resolved from
+ * `DSH_INSTALL_DIR` (set inside a DSH session), `DSH_PACKAGES_ROOT`, or
+ * `$DSH_HOME`. No machine-specific install directory is assumed.
  */
 
 import * as fs from "node:fs"
+import { createRequire } from "node:module"
 import * as os from "node:os"
 import * as path from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { apply } from "../index.js"
 
-/** @param {string} pattern @returns {string[]} */
-function globMatches(pattern) {
-  try {
-    return fs.globSync(pattern)
-  } catch {
-    // Older Node without globSync falls back to the explicit argument.
-    return []
-  }
-}
+const require = createRequire(import.meta.url)
 
 /** @returns {string} absolute path to the installed dsh-tools entry. */
 function resolveDshTools() {
   const explicit = process.argv[2]
-  if (explicit) return explicit
+  if (explicit && path.extname(explicit) === ".js") return explicit
 
-  const candidates = []
-  const dshHome = process.env.DSH_HOME ?? path.join(os.homedir(), ".dsh")
-  candidates.push(...globMatches(path.join(dshHome, "node_modules", "*", "dsh-tools", "lib", "index.js")))
+  const roots = []
+  if (explicit) roots.push(explicit)
+  if (process.env.DSH_PACKAGES_ROOT) roots.push(process.env.DSH_PACKAGES_ROOT)
+  if (process.env.DSH_INSTALL_DIR) roots.push(process.env.DSH_INSTALL_DIR)
+  roots.push(process.env.DSH_HOME ?? path.join(os.homedir(), ".dsh"))
 
-  // The install layout moves between releases (0.2.1-era `.mise` rows vs the
-  // pnpm store under `<version>/vX/<hash>`), so scan every known shape and take
-  // the newest match instead of pinning one path that silently goes stale.
-  for (const installsRoot of globMatches(path.join(os.homedir(), ".local/share/mise/installs/npm-*dsh"))) {
-    candidates.push(
-      ...globMatches(path.join(installsRoot, "*", "node_modules/.mise", "*", "node_modules", "*", "dsh-tools", "lib", "index.js")),
-      ...globMatches(path.join(installsRoot, "*", "v*", "*", "node_modules/.pnpm", "*", "node_modules", "*", "dsh-tools", "lib", "index.js")),
-    )
+  const failures = []
+  for (const root of roots) {
+    for (const start of [root, path.join(root, "node_modules")]) {
+      try {
+        return require.resolve("@deepseek-ai/dsh-tools", { paths: [start] })
+      } catch (error) {
+        failures.push(`${start}: ${error?.code ?? String(error)}`)
+      }
+    }
   }
-  const found = candidates.filter((candidate) => fs.existsSync(candidate))
-  if (found.length > 0) {
-    found.sort((left, right) => fs.statSync(right).mtimeMs - fs.statSync(left).mtimeMs)
-    return found[0]
-  }
-  throw new Error("could not locate the installed dsh-tools package; pass its lib/index.js path as argv[2]")
+  throw new Error(
+    "could not resolve @deepseek-ai/dsh-tools from the installed harness; " +
+      "set DSH_INSTALL_DIR or pass its lib/index.js path or packages root as argv[2]\n" +
+      failures.map((line) => `  ${line}`).join("\n"),
+  )
 }
 
 function createFakeContext() {

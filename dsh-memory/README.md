@@ -198,6 +198,9 @@ node --check index.js
 
 `test/integration.test.js` runs the real `apply()` against a fake Cordis context
 and a temporary memory directory — no harness process or API key needed.
+`check-contracts.mjs` resolves the installed harness from `DSH_INSTALL_DIR` (or
+an explicit `lib/index.js` path); it is a development check, not a runtime
+dependency.
 
 ## Design
 

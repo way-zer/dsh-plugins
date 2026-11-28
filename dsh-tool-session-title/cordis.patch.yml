@@ -1,0 +1,14 @@
+# dsh-tool-session-title bundle patch.
+#
+# Inserts one Host plugin row. The plugin registers the model-facing
+# `set_session_title` tool and injects session-title context into the agent. It
+# needs the built-in `sessionTitle` service (source of truth for the title) and
+# the `agents` registry (session -> live agent for change notices); in a profile
+# that mounts no session-title service the row stays inactive.
+#
+# No configuration: title limits and normalization belong to the
+# `session-title` service row, so this plugin always follows the deployment's
+# configured `maxTitleBytes` and never keeps a second copy of those settings.
+- insert:
+    - id: tool-session-title
+      name: dsh-tool-session-title

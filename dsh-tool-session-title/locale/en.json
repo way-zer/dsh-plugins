@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session Title Tool",
+    "description": "Gives the agent a set_session_title tool and injects title context: the agent hears the session's title when it starts and every time the title changes, so a rename is never invisible to it. Titles stay owned by the built-in session-title service."
+  }
+}

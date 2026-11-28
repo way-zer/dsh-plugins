@@ -1,14 +1,14 @@
 # dsh-plugins
 
-A collection of DSH plugins. Each top-level package directory (`dsh-memory/`
-today, more later) is an independent DSH bundle with its own version, tests,
-README, and configuration.
+A collection of DSH plugins. Each top-level package directory is an independent
+DSH bundle with its own version, tests, README, and configuration.
 
 ## Packages
 
 | Package | Description |
 |---|---|
 | [`dsh-memory`](dsh-memory) | Index-based Markdown memory of long-term experience: `MEMORY.md` index + topic files + optional daily journal, plugin-owned write tools, and one snapshot per context epoch. |
+| [`dsh-tool-session-title`](dsh-tool-session-title) | Gives the agent a `set_session_title` tool and injects the session title (start and every change) without touching the system prompt. |
 
 ## Install
 
@@ -16,6 +16,7 @@ Install a package from this repository with its package path:
 
 ```text
 plugin_manager(action="install_bundle", target="git+https://github.com/way-zer/dsh-plugins.git#path:/dsh-memory")
+plugin_manager(action="install_bundle", target="git+https://github.com/way-zer/dsh-plugins.git#path:/dsh-tool-session-title")
 ```
 
 Each package README documents its own configuration and tools.
@@ -24,7 +25,9 @@ Each package README documents its own configuration and tools.
 
 ```bash
 node --test dsh-memory/test/*.test.js
+node --test dsh-tool-session-title/test/*.test.js
 node dsh-memory/scripts/check-contracts.mjs
+node dsh-tool-session-title/scripts/check-contracts.mjs
 ```
 
 Packages are independent: no shared build step and no third-party dependencies.

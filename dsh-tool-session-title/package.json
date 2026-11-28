@@ -1,0 +1,49 @@
+{
+  "name": "dsh-tool-session-title",
+  "version": "0.2.1",
+  "description": "Model-facing set_session_title tool plus deduped title context: the agent learns its session title when it starts (only if its context does not already say it) and on every later change",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "scripts/check-contracts.mjs",
+    "test/*.test.js",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.2-rc.5 <0.3.0"
+  },
+  "license": "MIT",
+  "author": "way-zer",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "session",
+    "title",
+    "rename"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/way-zer/dsh-plugins.git",
+    "directory": "dsh-tool-session-title"
+  },
+  "homepage": "https://github.com/way-zer/dsh-plugins/tree/main/dsh-tool-session-title#readme",
+  "bugs": {
+    "url": "https://github.com/way-zer/dsh-plugins/issues"
+  }
+}
