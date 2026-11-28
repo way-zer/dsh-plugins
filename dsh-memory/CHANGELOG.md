@@ -99,4 +99,4 @@ path and one memory snapshot per context epoch.
 - Initial Host plugin: `MEMORY.md` index + topic files, context injection, and
   the first tool set.
 
-[1.0.0]: https://github.com/way-zer/dsh-memory/releases/tag/v1.0.0
+[1.0.0]: https://github.com/way-zer/dsh-plugins/releases/tag/dsh-memory@1.0.0

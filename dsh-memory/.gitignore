@@ -1,0 +1,9 @@
+node_modules/
+*.tgz
+.DS_Store
+Thumbs.db
+.plugin-market-cache/
+out/
+
+# Local research notes, not part of the public package.
+docs/dsh-api-notes.md

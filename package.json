@@ -1,53 +1,10 @@
 {
-  "name": "dsh-memory",
-  "version": "1.0.0",
-  "description": "Index-based plain-Markdown memory of long-term experience for DSH: MEMORY.md index + topic files + daily journal, a sandbox-free write path, local find/grep search, and a ONE-SHOT memory snapshot per context epoch (file changes never re-inject it)",
-  "type": "module",
-  "main": "index.js",
-  "exports": {
-    ".": "./index.js",
-    "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
-  },
-  "files": [
-    "index.js",
-    "lib/core.js",
-    "lib/search.js",
-    "cordis.patch.yml",
-    "locale/*.json",
-    "icon.svg",
-    "README.md",
-    "DESIGN.md",
-    "CHANGELOG.md",
-    "LICENSE",
-    "scripts/check-contracts.mjs",
-    "test/*.test.js"
+  "name": "dsh-plugins",
+  "private": true,
+  "version": "0.0.0",
+  "description": "A collection of DSH plugins.",
+  "workspaces": [
+    "dsh-memory"
   ],
-  "keywords": [
-    "dsh",
-    "dsh-plugin",
-    "memory",
-    "markdown",
-    "agent-memory",
-    "persistent-memory"
-  ],
-  "author": "way-zer",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/way-zer/dsh-memory.git"
-  },
-  "homepage": "https://github.com/way-zer/dsh-memory#readme",
-  "bugs": {
-    "url": "https://github.com/way-zer/dsh-memory/issues"
-  },
-  "dsh": {
-    "bundle": {
-      "patch": "./cordis.patch.yml"
-    }
-  },
-  "engines": {
-    "node": ">=22",
-    "dsh": ">=0.2.2-rc.5 <0.3.0"
-  },
   "license": "MIT"
 }
