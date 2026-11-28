@@ -6,6 +6,12 @@ All notable changes to `dsh-memory` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `templates/`: a reference starter memory directory (index, conventions,
+  preferences, `/tmp` registry, daily/fragments notes). It is not installed,
+  copied, or seeded by the plugin; runtime behavior is unchanged.
+
 ### Changed
 
 - Documentation cleanup: removed version-history and machine-specific notes

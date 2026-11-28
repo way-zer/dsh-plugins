@@ -7,7 +7,7 @@ DSH bundle with its own version, tests, README, and configuration.
 
 | Package | Description |
 |---|---|
-| [`dsh-memory`](dsh-memory) | Index-based Markdown memory of long-term experience: `MEMORY.md` index + topic files + optional daily journal, plugin-owned write tools, and one snapshot per context epoch. |
+| [`dsh-memory`](dsh-memory) | Index-based Markdown memory of long-term experience: `MEMORY.md` index + topic files + optional daily journal, plugin-owned write tools, and one snapshot per context epoch; ships a reference `templates/` starter. |
 | [`dsh-tool-session-title`](dsh-tool-session-title) | Gives the agent a `set_session_title` tool and injects the session title (start and every change) without touching the system prompt. |
 
 ## Install

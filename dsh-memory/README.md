@@ -62,6 +62,27 @@ go to the daily journal (`daily/YYYY-MM-DD.md`, written with
 `memory_write(mode="append")`), which is searchable and read on demand but never
 injected — and only entries with long-term value belong there.
 
+## Templates
+
+**These templates are primarily for personal use.** They encode the author's own
+collaboration preferences (approval discipline, version-control habits,
+background-job rules, and so on). They are shipped as a reference for others,
+not as recommended defaults; adapt or ignore any of it.
+
+`templates/` ships a reference starter for a fresh memory directory. It is **not
+installed, copied, or seeded** by the plugin: the plugin still starts with an
+empty memory directory and behaves exactly as before. To use it, copy the files
+you want into the memory directory:
+
+- `MEMORY.md` — index with global rules and the consolidation watermark;
+- `memory-conventions.md` — how the memory is organized and maintained;
+- `user-preferences.md` — example collaboration preferences;
+- `tmp-dirs.md` — `/tmp` directory registry;
+- `daily/` and `fragments/` — optional usage notes and the fragment index.
+
+The templates contain personal preferences and no machine, project, or
+credential data; treat them as a starting point, not a neutral default.
+
 ## Install
 
 The package is a DSH bundle (its `package.json` declares `dsh.bundle.patch` and

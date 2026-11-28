@@ -21,7 +21,8 @@
     "CHANGELOG.md",
     "LICENSE",
     "scripts/check-contracts.mjs",
-    "test/*.test.js"
+    "test/*.test.js",
+    "templates"
   ],
   "keywords": [
     "dsh",
