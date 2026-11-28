@@ -1,7 +1,8 @@
 # dsh-plugins
 
-A collection of DSH plugins. Every directory under `packages/` is an independent
-DSH bundle with its own version, tests, README, and configuration.
+A collection of DSH plugins. Each top-level package directory (`dsh-memory/`
+today, more later) is an independent DSH bundle with its own version, tests,
+README, and configuration.
 
 ## Packages
 
