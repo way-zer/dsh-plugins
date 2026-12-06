@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AFK state",
+    "description": "Reports the user's AFK state for the current session, keeps active turns interactive, and blocks questions while the user is away."
+  }
+}

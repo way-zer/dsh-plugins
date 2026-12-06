@@ -1,0 +1,18 @@
+# dsh-afk bundle patch.
+#
+# Inserts the Host half. The Client half is served from the same package and
+# reports page visibility, focus, the main-view Session, and input activity to
+# /api/afk/report.
+#
+# Optional config (the user patch layer wins on upgrade):
+#
+#   - insert:
+#       - id: afk
+#         name: dsh-afk
+#         config:
+#           activeWindowMs: 120000
+#           tabTtlMs: 90000
+#           denyAskWhenInactive: true
+- insert:
+    - id: afk
+      name: dsh-afk

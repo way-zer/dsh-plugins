@@ -1,0 +1,59 @@
+{
+  "name": "dsh-afk",
+  "version": "0.1.0",
+  "description": "Reports the user's AFK state for the current session, keeps active turns interactive, and blocks questions while the user is away",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/state.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "test/state.test.js"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-session-controller"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.3-alpha.3 <0.3.0"
+  },
+  "license": "MIT",
+  "author": "way-zer",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "afk",
+    "state",
+    "presence",
+    "plugin"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/way-zer/dsh-plugins.git",
+    "directory": "dsh-afk"
+  },
+  "homepage": "https://github.com/way-zer/dsh-plugins/tree/main/dsh-afk#readme",
+  "bugs": {
+    "url": "https://github.com/way-zer/dsh-plugins/issues"
+  }
+}

@@ -1,3 +1,4 @@
 packages:
+  - dsh-afk
   - dsh-memory
   - dsh-tool-session-title
