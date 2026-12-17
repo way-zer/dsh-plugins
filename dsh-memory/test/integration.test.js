@@ -129,17 +129,18 @@ describe("dsh-memory plugin — legacy snapshot: stable", () => {
       assert.equal(typeof tool.execute, "function")
       assert.equal(typeof tool.output.render, "function")
     }
+    assert.deepEqual(fake.tools.get("memory_write").parameters.required, ["file", "content", "mode"])
   })
 
   it("writes and edits memory files through the plugin, and the snapshot follows", async () => {
     const write = fake.tools.get("memory_write")
     const edit = fake.tools.get("memory_edit")
 
-    const topic = await write.execute({ file: "pnpm.md", content: "# pnpm\n\nalways pnpm, never npm\n" }, exec)
+    const topic = await write.execute({ file: "pnpm.md", mode: "replace", content: "# pnpm\n\nalways pnpm, never npm\n" }, exec)
     assert.match(topic.text, /Created pnpm\.md/)
     assert.equal(fs.readFileSync(path.join(dir, "pnpm.md"), "utf8"), "# pnpm\n\nalways pnpm, never npm\n")
 
-    const index = await write.execute({ file: "MEMORY.md", content: "# Memory index\n\n## Preferences\n" }, exec)
+    const index = await write.execute({ file: "MEMORY.md", mode: "replace", content: "# Memory index\n\n## Preferences\n" }, exec)
     assert.match(index.text, /Created MEMORY\.md/)
 
     const added = await edit.execute(
@@ -155,16 +156,25 @@ describe("dsh-memory plugin — legacy snapshot: stable", () => {
 
   it("rejects writes that leave the memory surface or touch pi's scratchpad", async () => {
     const write = fake.tools.get("memory_write")
-    await assert.rejects(() => write.execute({ file: "../escape.md", content: "x" }, exec), /memory directory/)
-    await assert.rejects(() => write.execute({ file: path.join(dir, "abs.md"), content: "x" }, exec), /relative/)
-    await assert.rejects(() => write.execute({ file: "SCRATCHPAD.md", content: "x" }, exec), /pi-memory/)
-    await assert.rejects(() => write.execute({ file: "daily/notes.md", content: "x" }, exec), /YYYY-MM-DD/)
-    await assert.rejects(() => write.execute({ file: "notes.txt", content: "x" }, exec), /Markdown/)
-    await assert.rejects(() => write.execute({ file: "notes.md" }, exec), /content is required/)
+    await assert.rejects(() => write.execute({ file: "../escape.md", mode: "replace", content: "x" }, exec), /memory directory/)
+    await assert.rejects(() => write.execute({ file: path.join(dir, "abs.md"), mode: "replace", content: "x" }, exec), /relative/)
+    await assert.rejects(() => write.execute({ file: "SCRATCHPAD.md", mode: "replace", content: "x" }, exec), /pi-memory/)
+    await assert.rejects(() => write.execute({ file: "daily/notes.md", mode: "replace", content: "x" }, exec), /YYYY-MM-DD/)
+    await assert.rejects(() => write.execute({ file: "notes.txt", mode: "replace", content: "x" }, exec), /Markdown/)
+    await assert.rejects(() => write.execute({ file: "notes.md", mode: "replace" }, exec), /content is required/)
+  })
+
+  it("requires an explicit write mode", async () => {
+    const write = fake.tools.get("memory_write")
+    await assert.rejects(
+      () => write.execute({ file: "no-mode.md", content: "x" }, exec),
+      /mode is required/,
+    )
+    assert.equal(fs.existsSync(path.join(dir, "no-mode.md")), false)
   })
 
   it("deletes a topic file", async () => {
-    await fake.tools.get("memory_write").execute({ file: "gone.md", content: "# gone\n" }, exec)
+    await fake.tools.get("memory_write").execute({ file: "gone.md", mode: "replace", content: "# gone\n" }, exec)
     const deleted = await fake.tools.get("memory_delete").execute({ file: "gone.md" }, exec)
     assert.match(deleted.text, /Deleted gone\.md/)
     assert.equal(fs.existsSync(path.join(dir, "gone.md")), false)
@@ -208,8 +218,13 @@ describe("dsh-memory plugin — legacy snapshot: stable", () => {
     const write = fake.tools.get("memory_write")
     const first = await write.execute({ file: "daily/2026-10-23.md", mode: "append", content: "## 10:00 — finding\n\nbind mounts survive packing\n" }, exec)
     assert.match(first.text, /Appended to daily\/2026-10-23\.md/)
+    assert.match(first.text, /first line: "## 10:00 — finding"/)
     const second = await write.execute({ file: "daily/2026-10-23.md", mode: "append", content: "## 11:00 — decision\n\nkeep the original layer\n" }, exec)
     assert.match(second.text, /Appended to/)
+    // The result must show the whole file growing, not only the appended block.
+    assert.match(second.text, /\+\d+ B, file \d+ B -> \d+ B, 3 -> 6 lines/)
+    assert.match(second.text, /first line: "## 10:00 — finding"/)
+    assert.match(second.text, /2 headings, last: "## 11:00 — decision"/)
 
     const content = fs.readFileSync(path.join(dir, "daily", "2026-10-23.md"), "utf8")
     assert.match(content, /bind mounts survive packing[\s\S]*keep the original layer/)

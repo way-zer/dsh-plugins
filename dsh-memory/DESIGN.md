@@ -119,10 +119,14 @@ dsh-memory/
 
 ### 3.5 写入路径与 containment
 
-三个写工具实现在 `lib/core.js`：`writeMemoryFile`（`replace` 用同目录临时文件 + `rename` 原子写，
-`append` 用 `appendFileSync` 追加日志）、
+三个写工具实现在 `lib/core.js`：`writeMemoryFile`（`replace` 用同目录临时文件 + `rename` 原子写；
+`append` 用 `appendFileSync` 追加日志，追加后回读 `size` 校验文件没有变小——变小说明写入落在被
+并发 `replace` 换掉的原 inode 上，此时把「旧内容 + 本次追加」原子写回并报错，绝不静默丢内容）、
 `editMemoryFile`（精确文本替换，默认要求唯一匹配，`replaceAll` 才全替换）、
-`deleteMemoryFile`。`resolveMemoryFile(dir, relPath)` 是唯一校验入口：
+`deleteMemoryFile`。工具返回**不回显调用方提交的正文**（调用方本来就知道自己写了什么），只报
+写入后的文件形态：字节/行数 before→after、首行、标题数与最后一个标题
+（`first line: … · N headings, last: …`）——既能一眼看出有没有被覆盖/写错位置，也不把追加块的
+行数误读成「文件只剩这么多」。`resolveMemoryFile(dir, relPath)` 是唯一校验入口：
 
 - 名字必须非空、无 NUL，必须是相对路径（拒绝绝对路径 / Windows 盘符 / UNC）；
 - 必须以 `.md` 结尾（记忆文件是 Markdown）；`SCRATCHPAD.md`（pi 所有）与 `recovery/` 等遗留目录
@@ -228,7 +232,7 @@ legacy 模式的快照由 `index.js` 的 `createSnapshotStore(config, log)` 管�
 
 | 工具 | 参数 | 行为 |
 |---|---|---|
-| `memory_write` | `file`、`content`（均必填）、`mode: "replace" \| "append"`（默认 replace） | `core.writeMemoryFile`：replace 原子写、append 追加（日志）；越界 / 非 `.md` / `SCRATCHPAD.md` / 非法 daily 形状拒绝 |
+| `memory_write` | `file`、`content`、`mode: "replace" \| "append"`（三者均必填，无默认） | `core.writeMemoryFile`：replace 原子写、append 追加（日志）；缺 `mode` 直接拒绝；越界 / 非 `.md` / `SCRATCHPAD.md` / 非法 daily 形状拒绝 |
 | `memory_edit` | `file`、`oldText`、`newText`、`replaceAll` | `core.editMemoryFile` 精确替换；默认要求唯一匹配 |
 | `memory_delete` | `file` | `core.deleteMemoryFile` 删除一个记忆文件 |
 | `memory_search` | `query`（必填）、`mode: "keyword" \| "regex"`、`limit`(1–25，默认 8) | 调用 `lib/search.js` 的 `searchMemory`；返回命中文件、`file:line` 与命中行 |

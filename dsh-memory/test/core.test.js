@@ -4,6 +4,7 @@
  */
 
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -195,10 +196,14 @@ describe("memory file writes", () => {
     const dir = makeDir()
     const first = core.writeMemoryFile(dir, "daily/2026-10-23.md", "## 10:00 — decision\n\nuse pnpm\n", { append: true })
     assert.equal(first.created, true)
+    assert.equal(first.previousBytes, 0)
+    assert.equal(first.size, Buffer.byteLength("## 10:00 — decision\n\nuse pnpm\n", "utf8"))
     assert.equal(core.readFileSafe(path.join(dir, "daily", "2026-10-23.md")), "## 10:00 — decision\n\nuse pnpm\n")
 
     const second = core.writeMemoryFile(dir, "daily/2026-10-23.md", "## 11:00 — lesson\n\nbind mounts survive pack\n", { append: true })
     assert.equal(second.created, false)
+    assert.equal(second.previousBytes, first.size)
+    assert.equal(second.size, first.size + Buffer.byteLength("## 11:00 — lesson\n\nbind mounts survive pack\n", "utf8"))
     const content = core.readFileSafe(path.join(dir, "daily", "2026-10-23.md"))
     assert.match(content, /use pnpm[\s\S]*bind mounts survive pack/)
 
@@ -209,6 +214,44 @@ describe("memory file writes", () => {
     assert.equal(inventory.daily.files, 1)
     assert.equal(inventory.daily.latest, "daily/2026-10-23.md")
     assert.doesNotMatch(core.buildMemoryContext(dir), /bind mounts survive pack/)
+  })
+
+  it("never drops the existing text of an appended file", () => {
+    const dir = makeDir()
+    const original = "# Topic\n\n- old fact A\n- old fact B"
+    core.writeMemoryFile(dir, "topic.md", original)
+    const result = core.writeMemoryFile(dir, "topic.md", "## 2026-12-09\n\n- new fact", { append: true })
+    const content = core.readFileSafe(path.join(dir, "topic.md"))
+    assert.ok(content.startsWith(original), "the previous content must stay at the head of the file")
+    assert.match(content, /new fact\n$/)
+    assert.equal(result.previousBytes, Buffer.byteLength(original, "utf8"))
+    assert.equal(result.size, Buffer.byteLength(content, "utf8"))
+    assert.equal(result.previousLines, 4)
+    assert.equal(result.lines, 7)
+    assert.equal(result.firstLine, "# Topic")
+  })
+
+  it("keeps every block when several appends race", async () => {
+    const dir = makeDir()
+    const file = path.join(dir, "daily", "2026-10-23.md")
+    const blocks = 8
+    const script = `
+      import * as core from ${JSON.stringify(new URL("../lib/core.js", import.meta.url).href)}
+      const [, dir, n] = process.argv
+      core.writeMemoryFile(dir, "daily/2026-10-23.md", "block-" + n + "\\n", { append: true })
+    `
+    const run = (n) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, ["--input-type=module", "-e", script, dir, String(n)], { stdio: ["ignore", "ignore", "pipe"] })
+        let stderr = ""
+        child.stderr.on("data", (chunk) => (stderr += chunk))
+        child.on("error", reject)
+        child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`append ${n} failed: ${stderr}`))))
+      })
+    await Promise.all(Array.from({ length: blocks }, (_, n) => run(n)))
+    const lines = core.readFileSafe(file).trim().split("\n")
+    assert.equal(lines.length, blocks)
+    for (let n = 0; n < blocks; n += 1) assert.ok(lines.includes(`block-${n}`), `missing block-${n}`)
   })
 
   it("requires exactly one match unless replaceAll is set", () => {

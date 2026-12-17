@@ -23,7 +23,7 @@ design is documented in [DESIGN.md](./DESIGN.md).
 ```text
 # Session 1
 you ▸ I always use pnpm in this repo, never npm. Remember that.
-agent ▸ (memory_write package-manager.md, then memory_edit one line into MEMORY.md)
+agent ▸ (memory_write mode="replace" package-manager.md, then memory_edit one line into MEMORY.md)
         Noted in memory.
 
 # …days later, a brand-new session…
@@ -108,7 +108,7 @@ binaries.
 
 | Tool | Description |
 |------|-------------|
-| `memory_write` | Create/replace (atomic) or `mode="append"` one memory Markdown file: `MEMORY.md`, a topic file, a subdirectory file, or a `daily/YYYY-MM-DD.md` journal entry |
+| `memory_write` | Create/replace (atomic) or append one memory Markdown file: `MEMORY.md`, a topic file, a subdirectory file, or a `daily/YYYY-MM-DD.md` journal entry. `mode` is required on every call — `replace` overwrites the whole file, `append` adds to the end |
 | `memory_edit` | Replace exact text in an existing memory file (one occurrence unless `replaceAll`) |
 | `memory_delete` | Delete one memory file (a removed or merged topic) |
 | `memory_search` | Local find/grep across `MEMORY.md`, topic files and past daily journals; `keyword` (all terms, case-insensitive) or `regex` mode; returns `file:line` + matching lines |

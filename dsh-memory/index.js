@@ -94,6 +94,9 @@ const GUIDANCE_BODY = [
   "the durable entries into topic files + one index line each, and drop what no longer matters.",
   "Do not restructure memory mid-task; keep `MEMORY.md` free of pending items.",
   "",
+  "- `memory_write` **requires an explicit `mode`** on every call: `replace` overwrites the whole",
+  "  file, `append` adds the block to the end. There is no default; a call without `mode` is refused.",
+  "",
   "Maintaining it:",
   "1. Before recording something, check the injected index and read the matching topic file",
   "   (`read`, `grep` or `memory_search`).",
@@ -397,6 +400,8 @@ function registerTools(ctx, config, store) {
         "`write` for memory: the tool runs inside the plugin, so it works in every session even when the",
         "session's file sandbox forbids writes outside the workspace. `content` is the Markdown text; to",
         "read memory use `read`, `grep` or `memory_search`, and to change part of a file use `memory_edit`.",
+        "`mode` is required on every call: `replace` overwrites the whole file, `append` adds the block",
+        "to the end. There is no implicit default.",
       ].join("\n"),
       parameters: {
         type: "object",
@@ -410,10 +415,10 @@ function registerTools(ctx, config, store) {
           mode: {
             type: "string",
             enum: ["replace", "append"],
-            description: "`replace` (default) atomically overwrites the file; `append` adds the block to the end (natural for daily journal entries)",
+            description: "Required. `replace` atomically overwrites the whole file; `append` adds the block to the end (natural for daily journal entries)",
           },
         },
-        required: ["file", "content"],
+        required: ["file", "content", "mode"],
       },
       presentCall(args) {
         const verb = args?.mode === "append" ? "Append" : "Write"
@@ -425,13 +430,31 @@ function registerTools(ctx, config, store) {
       },
       async execute(args, exec) {
         exec?.signal?.throwIfAborted?.()
-        const append = args?.mode === "append"
+        const mode = args?.mode
+        if (mode !== "replace" && mode !== "append") {
+          throw new Error('mode is required: use "replace" (overwrite the file) or "append" (add to the end)')
+        }
+        const append = mode === "append"
         const result = core.writeMemoryFile(config.dir, args?.file, args?.content, { append })
         store.markDirty("memory_write")
         const verb = append ? "Appended to" : result.created ? "Created" : "Updated"
-        const previous = !append && !result.created ? `, was ${core.formatBytes(result.previousBytes)}` : ""
+        const size = core.formatBytes(result.size)
+        const lines = `${result.lines} line${result.lines === 1 ? "" : "s"}`
+        const detail = result.created
+          ? `${size}, ${lines}`
+          : append
+            ? `+${core.formatBytes(result.bytes)}, file ${core.formatBytes(result.previousBytes)} -> ${size}, ${result.previousLines} -> ${lines}`
+            : `${size}, ${lines} (was ${core.formatBytes(result.previousBytes)})`
+        // Report the file's state, not the caller's own text: the block just
+        // written is already known, the shape of the resulting file is not.
+        const shape = [
+          result.firstLine ? `first line: ${JSON.stringify(result.firstLine)}` : "empty file",
+          result.headings > 0
+            ? `${result.headings} heading${result.headings === 1 ? "" : "s"}, last: ${JSON.stringify(result.lastHeading)}`
+            : "no headings",
+        ].join(" · ")
         return {
-          text: `${verb} ${result.rel} (${core.formatBytes(result.bytes)}${previous}).\n\n${core.formatPreviewBlock(result.rel, String(args?.content ?? ""), "start")}`,
+          text: `${verb} ${result.rel}: ${detail}.\n${shape}`,
         }
       },
     }),
@@ -475,7 +498,7 @@ function registerTools(ctx, config, store) {
         })
         store.markDirty("memory_edit")
         return {
-          text: `Edited ${result.rel}: ${result.replaced} replacement${result.replaced === 1 ? "" : "s"} (${core.formatBytes(result.bytes)}).`,
+          text: `Edited ${result.rel}: ${result.replaced} replacement${result.replaced === 1 ? "" : "s"}. File: ${core.formatBytes(result.previousBytes)} -> ${core.formatBytes(result.bytes)}.`,
         }
       },
     }),

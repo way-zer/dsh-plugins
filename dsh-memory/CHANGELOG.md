@@ -6,6 +6,8 @@ All notable changes to `dsh-memory` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0] — 2026-12-17
+
 ### Added
 
 - `templates/`: a reference starter memory directory (index, conventions,
@@ -14,11 +16,28 @@ All notable changes to `dsh-memory` are recorded here. The format follows
 
 ### Changed
 
+- **Breaking:** `memory_write` now requires an explicit `mode` (`replace` or `append`) on every
+  call. The previous implicit `replace` default is gone: a call without `mode`
+  is refused instead of overwriting the file.
+- `memory_write(mode="append")` now verifies the write: an append can never
+  shrink a file, so if the file is smaller afterwards (the write landed on an
+  inode that a concurrent `replace` renamed over the path), the plugin writes
+  the previous text plus the appended block back and fails with the sizes
+  instead of silently losing content.
+- `memory_write` results describe the **resulting file** instead of echoing the
+  submitted block (the caller already knows its own input):
+  `Appended to x.md: +27 B, file 34 B -> 62 B, 4 -> 7 lines.` followed by
+  `first line: "# probe" · 2 headings, last: "## new section"`. `replace`
+  reports `size, lines (was N B)` plus the same shape line; `memory_edit`
+  reports `File: 62 B -> 69 B`. A clobbered or misplaced write is visible from
+  the sizes and the heading summary alone.
 - Documentation cleanup: removed version-history and machine-specific notes
   from `DESIGN.md`, shortened the README's snapshot and sharing sections, fixed
   the stale `createSnapshotStore` signature, and corrected "once per session"
   wording to "once per context epoch" in the manifest, locales, and patch
   comments.
+- `engines.dsh` upper bound raised to `<0.4.0` so the plugin loads on DSH 0.3
+  release candidates (verified on 0.3.0-rc.4).
 
 ## [1.0.0] — 2026-11-28
 
@@ -105,4 +124,5 @@ path and one memory snapshot per context epoch.
 - Initial Host plugin: `MEMORY.md` index + topic files, context injection, and
   the first tool set.
 
+[2.0.0]: https://github.com/way-zer/dsh-plugins/releases/tag/dsh-memory@2.0.0
 [1.0.0]: https://github.com/way-zer/dsh-plugins/releases/tag/dsh-memory@1.0.0

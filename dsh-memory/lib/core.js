@@ -232,7 +232,7 @@ export function resolveMemoryFile(dir, relPath) {
  * @param {unknown} relPath file name relative to `dir`
  * @param {unknown} content complete new file content, or the block to append
  * @param {{ append?: boolean }} [options]
- * @returns {{ rel: string, abs: string, bytes: number, created: boolean, previousBytes: number }}
+ * @returns {{ rel: string, abs: string, bytes: number, created: boolean, previousBytes: number, size: number, lines: number, previousLines: number, firstLine: string, headings: number, lastHeading: string }}
  * @throws {MemoryFileError} for an invalid file name or content
  */
 export function writeMemoryFile(dir, relPath, content, { append = false } = {}) {
@@ -250,16 +250,84 @@ export function writeMemoryFile(dir, relPath, content, { append = false } = {}) 
 		const current = readFileSafe(file)
 		const prefix = current !== null && current.length > 0 && !current.endsWith("\n") ? "\n" : ""
 		const block = content.endsWith("\n") ? content : `${content}\n`
-		fs.appendFileSync(file, `${prefix}${block}`, "utf8")
+		const data = `${prefix}${block}`
+		const beforeBytes = previous?.size ?? 0
+		fs.appendFileSync(file, data, "utf8")
+		const afterBytes = statSafe(file)?.size ?? beforeBytes + Buffer.byteLength(data, "utf8")
+		// An append can never shrink a file. If it did, the write landed on a
+		// different inode (a concurrent replace renamed over this path) or the
+		// tail was lost. Put the previous text back and fail loudly instead of
+		// silently losing memory; the caller can then retry or investigate.
+		if (current !== null && afterBytes < beforeBytes) {
+			const recovered = `${current}${data}`
+			writeFileAtomic(file, recovered)
+			throw new MemoryFileError(
+				`append to ${rel} lost existing content (${formatBytes(beforeBytes)} -> ${formatBytes(afterBytes)}); ` +
+					`restored the file (${formatBytes(Buffer.byteLength(recovered, "utf8"))}). ` +
+					"Check for a concurrent writer (memory panel, another session or another machine).",
+			)
+		}
 		return {
 			rel,
 			abs: file,
 			bytes: Buffer.byteLength(block, "utf8"),
 			created: previous === null,
-			previousBytes: previous?.size ?? 0,
+			previousBytes: beforeBytes,
+			size: afterBytes,
+			...fileStats(`${current ?? ""}${data}`),
+			previousLines: fileStats(current ?? "").lines,
 		}
 	}
 	fs.mkdirSync(path.dirname(file), { recursive: true })
+	writeFileAtomic(file, content)
+	return {
+		rel,
+		abs: file,
+		bytes: Buffer.byteLength(content, "utf8"),
+		created: previous === null,
+		previousBytes: previous?.size ?? 0,
+		size: Buffer.byteLength(content, "utf8"),
+		...fileStats(content),
+		previousLines: null,
+	}
+}
+
+/**
+ * Shape of a Markdown text: line count, first line and heading summary. The
+ * tool results use this instead of echoing the caller's own text back, so a
+ * write reports the state of the file rather than repeating its input. A
+ * trailing newline does not start another line.
+ *
+ * @param {string} text
+ * @returns {{ lines: number, firstLine: string, headings: number, lastHeading: string }}
+ */
+function fileStats(text) {
+	if (typeof text !== "string" || text.length === 0) return { lines: 0, firstLine: "", headings: 0, lastHeading: "" }
+	const lines = text.split("\n")
+	if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop()
+	const clip = (line) => {
+		const value = line.trim()
+		return value.length > 80 ? `${value.slice(0, 79)}…` : value
+	}
+	const headings = lines.filter((line) => /^#{1,6} \S/.test(line))
+	return {
+		lines: lines.length,
+		firstLine: clip(lines[0] ?? ""),
+		headings: headings.length,
+		lastHeading: clip(headings[headings.length - 1] ?? ""),
+	}
+}
+
+/**
+ * Write a complete file atomically: a temp file in the same directory, then a
+ * rename over the target. On failure the temp file is removed and the original
+ * error is rethrown.
+ *
+ * @param {string} file absolute target path
+ * @param {string} content complete file content
+ * @returns {void}
+ */
+function writeFileAtomic(file, content) {
 	const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`)
 	try {
 		fs.writeFileSync(temp, content, "utf8")
@@ -271,13 +339,6 @@ export function writeMemoryFile(dir, relPath, content, { append = false } = {}) 
 			// The original failure is the one worth reporting.
 		}
 		throw error
-	}
-	return {
-		rel,
-		abs: file,
-		bytes: Buffer.byteLength(content, "utf8"),
-		created: previous === null,
-		previousBytes: previous?.size ?? 0,
 	}
 }
 
