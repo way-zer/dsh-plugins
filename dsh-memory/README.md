@@ -10,7 +10,7 @@ not TODOs or progress: every task has its own session, so there is deliberately 
 cross-session checklist here. The daily journal may be written as a running log,
 but only entries with lasting value belong there. There is no memory database and
 no embedding index: the plugin injects a one-shot snapshot of the index into
-context, offers local find/grep (index, topics and journal), and — because a
+context, offers `memory_read` and local find/grep (index, topics and journal), and — because a
 session's file sandbox may forbid writes outside its workspace — owns the write
 path itself with `memory_write` / `memory_edit` / `memory_delete`, so every
 session can maintain the shared `~/.dsh/memory` regardless of its file policy.
@@ -108,11 +108,19 @@ binaries.
 
 | Tool | Description |
 |------|-------------|
+| `memory_read` | Read one memory Markdown file with line numbers and an optional `offset` / `limit` line window; runs on the Host so it also works from remote execution-host Sessions |
 | `memory_write` | Create/replace (atomic) or append one memory Markdown file: `MEMORY.md`, a topic file, a subdirectory file, or a `daily/YYYY-MM-DD.md` journal entry. `mode` is required on every call — `replace` overwrites the whole file, `append` adds to the end |
 | `memory_edit` | Replace exact text in an existing memory file (one occurrence unless `replaceAll`) |
 | `memory_delete` | Delete one memory file (a removed or merged topic) |
 | `memory_search` | Local find/grep across `MEMORY.md`, topic files and past daily journals; `keyword` (all terms, case-insensitive) or `regex` mode; returns `file:line` + matching lines |
 | `memory_status` | Memory dir, index size, topic files (name/size/updated), daily journal count/latest, active configuration |
+
+All six tools are registered with `host: "independent"`: they run in the Host
+plugin against the Host's memory directory and are not forwarded to the
+Session's selected execution host. They therefore remain callable when a
+Session's tool calls run on a remote execution host (an SSH host or an Archon
+VM); without that declaration DSH would treat them as local-only and reject the
+call with `HOST_UNSUPPORTED`.
 
 **Why the plugin writes instead of the agent's file tools.** Under
 `workspace-write`, the fs sandbox refuses every mutation outside the session
@@ -120,8 +128,10 @@ workspace, so `write` / `edit` cannot maintain `~/.dsh/memory` (they would need
 an approval or full access). A Host plugin is not fenced by the session sandbox:
 `memory_write` / `memory_edit` / `memory_delete` write with `node:fs` and contain
 every target to the memory directory (relative `.md` names only, no `..`, no
-absolute paths, symlinks resolved before the containment check). Reads still use
-the normal `read` / `grep` tools.
+absolute paths, symlinks resolved before the containment check). Reads use
+`memory_read` / `memory_search`: the generic `read` / `grep` tools are
+`host: "bound"` and read the Session's selected execution host, so a remote
+Session must not use them for `~/.dsh/memory`.
 
 **Shared directories.** In a directory shared with the sibling `pi-memory`
 agent, `SCRATCHPAD.md` belongs to pi; this plugin ignores and refuses to write it.
@@ -226,7 +236,7 @@ dependency.
 ## Design
 
 See [DESIGN.md](./DESIGN.md) for the current design: the data model, context
-injection and snapshot checkpoints, the five tools including the sandbox-free
+injection and snapshot checkpoints, the six tools including the sandbox-free
 write path, configuration, and the trade-offs behind each decision.
 
 ## License

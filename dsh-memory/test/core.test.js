@@ -157,6 +157,7 @@ describe("context injection", () => {
     // the snapshot refreshes when files change.
     assert.match(context, /memory_write/)
     assert.match(context, /memory_edit/)
+    assert.match(context, /memory_read/)
     assert.match(context, /starting map/)
     assert.match(context, /read `MEMORY\.md`/)
     assert.doesNotMatch(context, /refreshes when memory files change/)
@@ -190,6 +191,38 @@ describe("memory file writes", () => {
     assert.equal(deleted.rel, "topics/pnpm.md")
     assert.equal(fs.existsSync(path.join(dir, "topics/pnpm.md")), false)
     assert.throws(() => core.deleteMemoryFile(dir, "topics/pnpm.md"), /does not exist/)
+  })
+
+  it("reads memory files as line-numbered windows and stays inside the memory surface", () => {
+    const dir = makeDir()
+    core.writeMemoryFile(dir, "MEMORY.md", "a\nb\nc\nd\n")
+
+    const all = core.readMemoryFile(dir, "MEMORY.md")
+    assert.equal(all.startLine, 1)
+    assert.equal(all.endLine, 4)
+    assert.equal(all.totalLines, 4)
+    assert.equal(all.truncated, false)
+    assert.match(all.text, /^MEMORY\.md \(lines 1-4 of 4\)/)
+    assert.match(all.text, /1: a\n2: b\n3: c\n4: d/)
+    assert.match(all.text, /\(End of file - total 4 lines\)/)
+
+    const window = core.readMemoryFile(dir, "MEMORY.md", { offset: 2, limit: 2 })
+    assert.match(window.text, /^MEMORY\.md \(lines 2-3 of 4\)/)
+    assert.match(window.text, /2: b\n3: c/)
+    assert.match(window.text, /Use offset=4 to continue/)
+    assert.doesNotMatch(window.text, /1: a|4: d/)
+    assert.equal(window.truncated, true)
+
+    const tail = core.readMemoryFile(dir, "MEMORY.md", { offset: 4, limit: 2 })
+    assert.match(tail.text, /4: d/)
+    assert.match(tail.text, /\(End of file - total 4 lines\)/)
+
+    assert.throws(() => core.readMemoryFile(dir, "MEMORY.md", { offset: 0 }), /offset must be a positive integer/)
+    assert.throws(() => core.readMemoryFile(dir, "MEMORY.md", { limit: core.READ_LIMITS.maxLines + 1 }), /limit must be an integer/)
+    assert.throws(() => core.readMemoryFile(dir, "MEMORY.md", { offset: 5 }), /out of range/)
+    assert.throws(() => core.readMemoryFile(dir, "missing.md"), /does not exist/)
+    assert.throws(() => core.readMemoryFile(dir, "SCRATCHPAD.md"), /pi-memory/)
+    assert.throws(() => core.readMemoryFile(dir, "../escape.md"), /memory directory/)
   })
 
   it("appends daily journal entries and keeps them out of the topic surface", () => {

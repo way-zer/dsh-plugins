@@ -109,10 +109,11 @@ describe("dsh-memory plugin — legacy snapshot: stable", () => {
     for (const created of dirs) fs.rmSync(created, { recursive: true, force: true })
   })
 
-  it("registers exactly five tools and no scratchpad/TODO surface", () => {
+  it("registers exactly six tools and no scratchpad/TODO surface", () => {
     assert.deepEqual([...fake.tools.keys()].sort(), [
       "memory_delete",
       "memory_edit",
+      "memory_read",
       "memory_search",
       "memory_status",
       "memory_write",
@@ -130,6 +131,38 @@ describe("dsh-memory plugin — legacy snapshot: stable", () => {
       assert.equal(typeof tool.output.render, "function")
     }
     assert.deepEqual(fake.tools.get("memory_write").parameters.required, ["file", "content", "mode"])
+  })
+
+  it("declares every tool independent of the Session's execution host", () => {
+    for (const [name, tool] of fake.tools) {
+      assert.equal(tool.host, "independent", `${name} must stay callable on remote execution hosts`)
+    }
+  })
+
+  it("reads memory files through the Host-side read tool with line windows", async () => {
+    const write = fake.tools.get("memory_write")
+    const read = fake.tools.get("memory_read")
+    await write.execute({ file: "lines.md", mode: "replace", content: "one\ntwo\nthree\nfour\n" }, exec)
+
+    const all = await read.execute({ file: "lines.md" }, exec)
+    assert.match(all.text, /^lines\.md \(lines 1-4 of 4\)/)
+    assert.match(all.text, /1: one\n2: two\n3: three\n4: four/)
+    assert.match(all.text, /\(End of file - total 4 lines\)/)
+
+    const window = await read.execute({ file: "lines.md", offset: 2, limit: 2 }, exec)
+    assert.match(window.text, /^lines\.md \(lines 2-3 of 4\)/)
+    assert.match(window.text, /2: two\n3: three/)
+    assert.match(window.text, /Use offset=4 to continue/)
+    assert.doesNotMatch(window.text, /1: one|4: four/)
+
+    const tail = await read.execute({ file: "lines.md", offset: 4, limit: 2 }, exec)
+    assert.match(tail.text, /4: four/)
+    assert.match(tail.text, /\(End of file - total 4 lines\)/)
+
+    await assert.rejects(() => read.execute({ file: "missing.md" }, exec), /does not exist/)
+    await assert.rejects(() => read.execute({ file: "../escape.md" }, exec), /memory directory/)
+    await assert.rejects(() => read.execute({ file: "lines.md", offset: 5 }, exec), /out of range/)
+    await assert.rejects(() => read.execute({ file: "lines.md", offset: 0 }, exec), /offset must be a positive integer/)
   })
 
   it("writes and edits memory files through the plugin, and the snapshot follows", async () => {

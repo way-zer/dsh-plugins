@@ -29,9 +29,10 @@ session，会话内待办属于该 session 自己的 todo 面；因此本插件�
 2. **写入路径由插件持有**：`MEMORY.md` / 主题文件由插件自己的 `memory_write` /
    `memory_edit` / `memory_delete` 工具写（Host 进程里的 `node:fs`）。原因：会话文件沙箱在
    `workspace-write` 下拒绝工作区之外的一切写入，而记忆目录是跨会话共享的
-   `~/.dsh/memory`。插件负责路径 containment（只允许目录内的相对 `.md`），读仍用
-   `read` / `grep`；记忆依旧是普通 Markdown，diff 可见、可手工编辑、可 git。
-3. **索引优先**：上下文里注入索引而不是全文；细节由模型按需 `read`。注入体积可控，
+   `~/.dsh/memory`。插件负责路径 containment（只允许目录内的相对 `.md`），读用插件自己的
+   `memory_read` / `memory_search`（Host 侧，remote 会话也可用）；记忆依旧是普通 Markdown，
+   diff 可见、可手工编辑、可 git。
+3. **索引优先**：上下文里注入索引而不是全文；细节由模型按需 `memory_read`。注入体积可控，
    模型先看到"有哪些主题"，再决定读哪个文件。
 4. **少基础设施**：零第三方依赖、无构建、无外部进程、无网络、无后台索引器；检索是本地
    find/grep。安装即用，行为只取决于磁盘上的文件。
@@ -51,7 +52,7 @@ dsh-memory/
   icon.svg
   LICENSE               # MIT
   CHANGELOG.md
-  index.js              # Host 插件：apply()、5 个工具、prompt section/context、生命周期
+  index.js              # Host 插件：apply()、6 个工具、prompt section/context、生命周期
   lib/core.js           # 纯逻辑：路径 + 写入 containment、目录清单、截断预览、上下文构建、盘点
   lib/search.js         # 本地 find/grep：searchMemory()
   test/                 # core.test.js / search.test.js / integration.test.js
@@ -167,7 +168,7 @@ dsh-memory/
    `topicListMaxFiles = 40` 个，超出提示剩余数量；
 4. 总上限 `LIMITS.contextMaxChars = 18000` 字符，超出则中间截断。
 
-`daily/` 日志**永不注入**（它是流水、会很长；模型需要时 `read` / `memory_search`）。
+`daily/` 日志**永不注入**（它是流水、会很长；模型需要时 `memory_read` / `memory_search`）。
 空目录（无索引、无主题）时返回空字符串；`index.js` 的 `renderSnapshot` 会改为
 注入最小上下文（目录路径 + 空状态提示），保证模型知道写入位置。
 
@@ -225,13 +226,17 @@ legacy 模式的快照由 `index.js` 的 `createSnapshotStore(config, log)` 管�
 
 ## 5. 工具
 
-五个工具都在 `index.js` 的 `registerTools(ctx, config, store)` 中注册，是 raw `ToolDefinition`：
+六个工具都在 `index.js` 的 `registerTools(ctx, config, store)` 中注册，是 raw `ToolDefinition`：
 `{name, description, parameters(JSON Schema), output:{schema:{text}, render}, execute}`。
 返回值统一为 `{ text: string }`；参数在工具内部校验，非法输入 `throw`（DSH 归一化为错误结果），
 "没有结果/没有文件"属于正常返回文本。每个工具声明 `presentCall`（卡片标题 + kind）供 UI 渲染。
+六个工具还都声明 `host: "independent"`：它们始终在 Host 插件进程内读写 Host 的 `memoryDir`，
+效果不随 Session 选择的执行主机变化；这样 remote 执行主机（SSH/Archon VM）会话仍可调用，
+而 DSH 默认的 local-only 规则会以 `HOST_UNSUPPORTED` 拒绝此类调用。
 
 | 工具 | 参数 | 行为 |
 |---|---|---|
+| `memory_read` | `file`、`offset`（1-based，默认 1）、`limit`（1–2000，默认 2000） | `core.readMemoryFile`：Host 侧读取带行号窗口；与写路径共用 containment；越界/缺失拒绝 |
 | `memory_write` | `file`、`content`、`mode: "replace" \| "append"`（三者均必填，无默认） | `core.writeMemoryFile`：replace 原子写、append 追加（日志）；缺 `mode` 直接拒绝；越界 / 非 `.md` / `SCRATCHPAD.md` / 非法 daily 形状拒绝 |
 | `memory_edit` | `file`、`oldText`、`newText`、`replaceAll` | `core.editMemoryFile` 精确替换；默认要求唯一匹配 |
 | `memory_delete` | `file` | `core.deleteMemoryFile` 删除一个记忆文件 |
@@ -286,7 +291,7 @@ guidance 仍引导模型优先用 `memory_*` 工具，保证任何会话行为�
 2. 创建快照存储并做首次 `rebuild("plugin_start")`；
 3. `ctx.effect(() => ctx.systemPrompt.section(...))` 注册静态指引；
 4. 仅 legacy 模式（`snapshot: "stable" | "per-turn"`）注册：`ctx.effect(() => ctx.systemPrompt.context(...))` 动态快照；
-5. `ctx.effect(() => registerTools(...))` 注册 5 个工具（返回 disposer 数组）；
+5. `ctx.effect(() => registerTools(...))` 注册 6 个工具（返回 disposer 数组）；
 6. `ctx.on("agent/created", …)`（两种模式）；`ctx.on("fs/observed", …)` 仅 legacy；
    `ctx.on("session/event", …)`（`once` 监听 `compaction/end`，legacy 标脏）。
 
@@ -362,9 +367,10 @@ full-access 会话仍可直接用 `write` / `edit` 改记忆文件；legacy 模�
   legacy 模式外部创建/修改文件后注入出现、`fs/observed` 只对目录内文件生效、本地搜索（含 daily）、状态盘点
   （含日志最新一篇）、卸载时注销全部注册。
 - **契约**：`scripts/check-contracts.mjs` 用已安装 harness 的 `assertSupportedJsonSchema`
-  校验 5 个工具的 `parameters`/`output.schema` 与 prompt 贡献形状。
-- **手动验证**：安装后 `memory_write` / `memory_edit` / `memory_delete` / `memory_search` /
-  `memory_status` 在任何 sandbox 档次的会话里都应可用（插件写不经过会话沙箱）。
+  校验 6 个工具的 `parameters`/`output.schema` 与 prompt 贡献形状。
+- **手动验证**：安装后 `memory_read` / `memory_write` / `memory_edit` / `memory_delete` /
+  `memory_search` / `memory_status` 在任何 sandbox 档次以及 remote 执行主机会话里都应可用
+  （插件读写不经过会话沙箱与执行主机）。
 - 未覆盖：真实 `workspace-write` 会话里的端到端验证（机制上不经会话沙箱，工具测试已覆盖
   写逻辑）；多会话并发写同一文件的冲突策略（rename 原子，最后写入者胜）；大规模目录的性能
   （设计规模为索引 + 少量主题文件）。

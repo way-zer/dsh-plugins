@@ -34,8 +34,9 @@
  *   3. refreshes the snapshot text only when a *new* session starts (legacy
  *      `snapshot: "stable"|"per-turn"` keeps the old live runtime-context
  *      behaviour for anyone who explicitly configures it);
- *   4. provides five tools: `memory_write`, `memory_edit` and `memory_delete`
- *      (the sandbox-free write path, contained to the memory directory),
+ *   4. provides six tools: `memory_read` (Host-local read), `memory_write`,
+ *      `memory_edit` and `memory_delete` (the sandbox-free write path,
+ *      contained to the memory directory),
  *      `memory_search` (local find/grep) and `memory_status`
  *      (paths/inventory/config).
  *
@@ -74,8 +75,9 @@ const GUIDANCE_BODY = [
   "",
   "You have a persistent memory directory of plain Markdown files, shared by every session in this",
   "profile. It is NOT a journal: you maintain it with this plugin's",
-  "`memory_write`, `memory_edit` and `memory_delete` tools. They run inside the plugin, so they work",
-  "in every session even when the session's file sandbox forbids writes outside the workspace.",
+  "`memory_write`, `memory_edit` and `memory_delete` tools and read it with `memory_read` /",
+  "`memory_search`. They run inside the plugin, so they work in every session even when the session's",
+  "file sandbox forbids writes outside the workspace, and from remote execution-host Sessions.",
   "",
   "- `MEMORY.md` is the **index**: one line per topic, `- [[topic-slug]] — one-line summary #tag`,",
   "  grouped under headings. Keep it small; it is the map, not the territory.",
@@ -98,8 +100,9 @@ const GUIDANCE_BODY = [
   "  file, `append` adds the block to the end. There is no default; a call without `mode` is refused.",
   "",
   "Maintaining it:",
-  "1. Before recording something, check the injected index and read the matching topic file",
-  "   (`read`, `grep` or `memory_search`).",
+  "1. Before recording something, check the injected index and read the matching topic file with",
+  "   `memory_read` (or use `memory_search`). Do not rely on the generic `read` / `grep` tools for",
+  "   memory in a remote Session: they run on the Session's execution host, not the Host memory dir.",
   "2. New topic: `memory_write` the topic file, then `memory_edit` `MEMORY.md` to add ONE index line.",
   "3. Existing topic: `memory_edit` the topic file; keep the index summary accurate.",
   "4. Removed or merged topic: `memory_delete` the topic file and `memory_edit` its index line away.",
@@ -124,13 +127,13 @@ function guidanceText(config) {
           "If this session received a memory snapshot, it was delivered **once, at session start** (and again",
           "only if a compaction dropped it from your context — never because a file changed, including changes",
           "made by another session, which shares this directory). When you need the current state of memory,",
-          "read `MEMORY.md` or use `memory_search`; treat the snapshot as a starting map, not a live view.",
+          "read `MEMORY.md` with `memory_read` or use `memory_search`; treat the snapshot as a starting map, not a live view.",
           "Do not edit memory files with the generic `write` / `edit` tools: outside full-access sessions",
           "the file sandbox refuses them; the memory tools above are the supported write path.",
         ].join("\n")
       : [
           "The memory snapshot in the runtime context is refreshed at checkpoints; if it looks stale",
-          "after your edits, read the file directly or use `memory_search`.",
+          "after your edits, read the file with `memory_read` or use `memory_search`.",
           "Do not edit memory files with the generic `write` / `edit` tools: outside full-access sessions",
           "the file sandbox refuses them; the memory tools above are the supported write path.",
         ].join("\n"),
@@ -358,6 +361,12 @@ const TOOL_OUTPUT = {
 /**
  * Wrap a tool spec into the raw ToolDefinition shape accepted by
  * `ctx.tools.register` (no dependency on the dsh-tools package needed).
+ *
+ * Memory tools always run in this Host plugin against the Host's memory
+ * directory; they do not use the Session's selected execution host. Declaring
+ * `host: "independent"` keeps them callable when a Session's tool calls run on
+ * a remote execution host (without it DSH treats a tool as local-only and
+ * rejects remote calls with HOST_UNSUPPORTED).
  * @param {object} spec
  * @returns {object}
  */
@@ -368,13 +377,14 @@ function defineMemoryTool(spec) {
     parameters: spec.parameters,
     output: TOOL_OUTPUT,
     ...(spec.presentCall ? { presentCall: spec.presentCall } : {}),
+    host: "independent",
     timeoutMs: spec.timeoutMs,
     execute: spec.execute,
   }
 }
 
 /**
- * Register the five memory tools.
+ * Register the six memory tools.
  *
  * The three writing tools call `lib/core.js` directly instead of `ctx.fs`, on
  * purpose: `ctx.fs` is the sandbox-enforcing backend, while a Host plugin may
@@ -390,6 +400,51 @@ function defineMemoryTool(spec) {
 function registerTools(ctx, config, store) {
   const tools = []
 
+  // --- memory_read --------------------------------------------------------
+  tools.push(
+    defineMemoryTool({
+      name: "memory_read",
+      description: [
+        "Read one memory Markdown file with line numbers. Use this instead of `read` for memory:",
+        "the tool runs inside the plugin on the Host memory directory, so it reads the same file",
+        "from local and remote execution-host Sessions. `offset` is 1-based; `limit` defaults to",
+        `${core.READ_LIMITS.defaultLines} lines (max ${core.READ_LIMITS.maxLines}). Use \`memory_search\` to find content across files.`,
+      ].join("\n"),
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          file: {
+            type: "string",
+            description: "File name relative to the memory directory, e.g. `MEMORY.md`, `topic-slug.md`, or `daily/2026-10-23.md`",
+          },
+          offset: { type: "integer", description: "1-based first line to return. Defaults to 1." },
+          limit: {
+            type: "integer",
+            description: `Maximum number of lines to return (1-${core.READ_LIMITS.maxLines}). Defaults to ${core.READ_LIMITS.defaultLines}.`,
+          },
+        },
+        required: ["file"],
+      },
+      presentCall(args) {
+        const from = Number.isInteger(args?.offset) && args.offset > 1 ? ` (from line ${args.offset})` : ""
+        return {
+          card: "generic",
+          title: `Read memory: ${typeof args?.file === "string" ? args.file : "file"}${from}`,
+          kind: "read",
+        }
+      },
+      async execute(args, exec) {
+        exec?.signal?.throwIfAborted?.()
+        const result = core.readMemoryFile(config.dir, args?.file, {
+          offset: args?.offset ?? 1,
+          limit: args?.limit ?? core.READ_LIMITS.defaultLines,
+        })
+        return { text: result.text }
+      },
+    }),
+  )
+
   // --- memory_write -------------------------------------------------------
   tools.push(
     defineMemoryTool({
@@ -399,7 +454,7 @@ function registerTools(ctx, config, store) {
         "file in a subdirectory, or a daily journal entry `daily/YYYY-MM-DD.md`). Use this instead of",
         "`write` for memory: the tool runs inside the plugin, so it works in every session even when the",
         "session's file sandbox forbids writes outside the workspace. `content` is the Markdown text; to",
-        "read memory use `read`, `grep` or `memory_search`, and to change part of a file use `memory_edit`.",
+        "read memory use `memory_read` or `memory_search`, and to change part of a file use `memory_edit`.",
         "`mode` is required on every call: `replace` overwrites the whole file, `append` adds the block",
         "to the end. There is no implicit default.",
       ].join("\n"),
@@ -468,7 +523,7 @@ function registerTools(ctx, config, store) {
         "Replace exact text in an existing memory file. Use this instead of `edit` for memory: the tool",
         "runs inside the plugin, so it works in every session even when the session's file sandbox",
         "forbids writes outside the workspace. `oldText` must occur exactly once unless `replaceAll`",
-        "is true; read the file first when unsure of its exact text.",
+        "is true; read the file first with `memory_read` when unsure of its exact text.",
       ].join("\n"),
       parameters: {
         type: "object",
@@ -555,6 +610,7 @@ function registerTools(ctx, config, store) {
         "- 'regex': a JavaScript regular expression, matched line by line.",
         "Returns matching files with `file:line` and the matching lines across MEMORY.md, the topic",
         "files and past daily journal entries. Use it to find past decisions or the topic file that holds a fact.",
+        "Use `memory_read` to see a whole file at the hits.",
       ].join("\n"),
       parameters: {
         type: "object",

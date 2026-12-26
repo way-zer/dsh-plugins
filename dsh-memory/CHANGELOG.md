@@ -6,6 +6,26 @@ All notable changes to `dsh-memory` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `memory_read`: read one memory Markdown file with line numbers and an optional
+  `offset` / `limit` window. It runs on the Host and stays callable from remote
+  execution-host Sessions.
+
+### Changed
+
+- Memory guidance now directs reads to `memory_read` / `memory_search`. The
+  generic `read` / `grep` tools are `host: "bound"`, so in a remote Session they
+  read the execution host instead of the Host memory directory.
+
+### Fixed
+
+- Memory tools now declare `host: "independent"` so they remain callable when a
+  Session's tool calls run on a remote execution host (SSH or Archon VM).
+  Previously they defaulted to local-only and remote calls failed with
+  `HOST_UNSUPPORTED`. The tools still run in the Host plugin against the Host
+  memory directory.
+
 ## [2.0.0] — 2026-12-17
 
 ### Added

@@ -49,6 +49,14 @@ export const PREVIEW = Object.freeze({
 	searchMaxChars: 8000,
 })
 
+/** Bounds for one `memory_read` line window. */
+export const READ_LIMITS = Object.freeze({
+	defaultLines: 2000,
+	maxLines: 2000,
+	maxLineChars: 2000,
+	maxChars: 51200,
+})
+
 /** Reserved file name inside the memory directory. */
 export const INDEX_FILE = "MEMORY.md"
 
@@ -221,6 +229,67 @@ export function resolveMemoryFile(dir, relPath) {
 	}
 
 	return { root, file: path.join(realRoot, rel), rel: rel.split(path.sep).join("/") }
+}
+
+/**
+ * Read one memory file as a bounded, line-numbered window. The read is
+ * Host-local (the memory surface lives on the Host) and uses the same
+ * containment checks as the write path.
+ *
+ * @param {string} dir memory root
+ * @param {unknown} relPath file name relative to `dir`
+ * @param {{ offset?: number, limit?: number }} [options] 1-based offset and line count
+ * @returns {{ rel: string, startLine: number, endLine: number, totalLines: number, truncated: boolean, text: string }}
+ * @throws {MemoryFileError} for an invalid path/range or a missing/non-regular file
+ */
+export function readMemoryFile(dir, relPath, { offset = 1, limit = READ_LIMITS.defaultLines } = {}) {
+	if (!Number.isInteger(offset) || offset < 1) throw new MemoryFileError("offset must be a positive integer")
+	if (!Number.isInteger(limit) || limit < 1 || limit > READ_LIMITS.maxLines) {
+		throw new MemoryFileError(`limit must be an integer from 1 to ${READ_LIMITS.maxLines}`)
+	}
+	const { file, rel } = resolveMemoryFile(dir, relPath)
+	let stats
+	try {
+		stats = fs.statSync(file)
+	} catch {
+		throw new MemoryFileError(`memory file ${JSON.stringify(rel)} does not exist`)
+	}
+	if (!stats.isFile()) throw new MemoryFileError(`${rel} is not a regular file`)
+
+	const raw = fs.readFileSync(file, "utf-8").replace(/\r\n/g, "\n")
+	if (raw === "") {
+		return { rel, startLine: 0, endLine: 0, totalLines: 0, truncated: false, text: `${rel}: empty file.` }
+	}
+	const lines = (raw.endsWith("\n") ? raw.slice(0, -1) : raw).split("\n")
+	const totalLines = lines.length
+	if (offset > totalLines) throw new MemoryFileError(`offset ${offset} is out of range for ${rel} (${totalLines} lines)`)
+
+	const requestedEnd = Math.min(totalLines, offset - 1 + limit)
+	const rendered = []
+	let chars = 0
+	let endLine = offset - 1
+	let truncated = false
+	for (let index = offset - 1; index < requestedEnd; index += 1) {
+		let line = lines[index]
+		if (line.length > READ_LIMITS.maxLineChars) {
+			line = line.slice(0, READ_LIMITS.maxLineChars)
+			truncated = true
+		}
+		const text = `${index + 1}: ${line}`
+		if (rendered.length > 0 && chars + text.length + 1 > READ_LIMITS.maxChars) {
+			truncated = true
+			break
+		}
+		rendered.push(text)
+		chars += text.length + 1
+		endLine = index + 1
+	}
+	if (endLine < totalLines) truncated = true
+	const footer = endLine < totalLines
+		? `(Showing lines ${offset}-${endLine} of ${totalLines}. Use offset=${endLine + 1} to continue.)`
+		: `(End of file - total ${totalLines} lines)`
+	const text = `${rel} (lines ${offset}-${endLine} of ${totalLines})\n\n${rendered.join("\n")}\n\n${footer}`
+	return { rel, startLine: offset, endLine, totalLines, truncated, text }
 }
 
 /**
@@ -786,8 +855,8 @@ export function buildMemoryContext(dir, { limits = LIMITS } = {}) {
 			"journal (read on demand, never injected).",
 			"(Long-term experience only — decisions, lessons, preferences, recipes. Not a TODO list,",
 			"not progress logging, not turn-by-turn narration. Write these files with `memory_write` /",
-			"`memory_edit` / `memory_delete`; treat this snapshot as a starting map and read `MEMORY.md`",
-			"for the current state.)",
+			"`memory_edit` / `memory_delete`, read them with `memory_read` / `memory_search`; treat this",
+			"snapshot as a starting map and read `MEMORY.md` with `memory_read` for the current state.)",
 		].join("\n"),
 	]
 
