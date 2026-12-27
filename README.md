@@ -7,10 +7,10 @@ DSH bundle with its own version, tests, README, and configuration.
 
 | Package | Description |
 |---|---|
-| [`dsh-afk`](dsh-afk) | Injects the user's two-minute AFK state: active turns keep status updates and prefer background work; inactive turns block questions and require a self-contained final report. |
-| [`dsh-bash-find-grep-timeout`](dsh-bash-find-grep-timeout) | Caps shell commands containing `find` or `grep` at 10 seconds and returns a clear timeout error. |
-| [`dsh-memory`](dsh-memory) | Index-based Markdown memory of long-term experience: `MEMORY.md` index + topic files + optional daily journal, plugin-owned write tools, and one snapshot per context epoch; ships a reference `templates/` starter. |
-| [`dsh-tool-session-title`](dsh-tool-session-title) | Gives the agent a `set_session_title` tool and injects the session title (start and every change) without touching the system prompt. |
+| [`@wayzer/dsh-afk`](dsh-afk) | Injects the user's two-minute AFK state: active turns keep status updates and prefer background work; inactive turns block questions and require a self-contained final report. |
+| [`@wayzer/dsh-bash-find-grep-timeout`](dsh-bash-find-grep-timeout) | Caps shell commands containing `find` or `grep` at 10 seconds and returns a clear timeout error. |
+| [`@wayzer/dsh-memory`](dsh-memory) | Index-based Markdown memory of long-term experience: `MEMORY.md` index + topic files + optional daily journal, plugin-owned write tools, and one snapshot per context epoch; ships a reference `templates/` starter. |
+| [`@wayzer/dsh-tool-session-title`](dsh-tool-session-title) | Gives the agent a `set_session_title` tool and injects the session title (start and every change) without touching the system prompt. |
 
 ## Install
 

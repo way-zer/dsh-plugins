@@ -1,4 +1,4 @@
-# dsh-memory
+# @wayzer/dsh-memory
 
 **Index-based Markdown memory of long-term experience for DSH.**
 
@@ -183,7 +183,7 @@ Every key is optional; set it on the bundle row in `cordis.patch.yml`.
 
 ```yaml
 - id: dsh-memory
-  name: dsh-memory
+  name: '@wayzer/dsh-memory'
   config:
     memoryDir: ~/.dsh/memory   # default: $DSH_HOME/memory
     snapshot: once             # once (default) | stable | per-turn

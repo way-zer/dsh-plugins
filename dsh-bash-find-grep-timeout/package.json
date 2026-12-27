@@ -1,5 +1,5 @@
 {
-  "name": "dsh-bash-find-grep-timeout",
+  "name": "@wayzer/dsh-bash-find-grep-timeout",
   "version": "0.1.0",
   "description": "Caps shell commands containing find or grep at 10 seconds and returns a clear timeout error",
   "type": "module",
@@ -25,6 +25,9 @@
   "engines": {
     "node": ">=22",
     "dsh": "^0.3.0-rc.4 || ^0.4.0-rc.1"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "license": "MIT",
   "author": "way-zer",

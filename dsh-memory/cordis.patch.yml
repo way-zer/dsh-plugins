@@ -13,4 +13,4 @@
 # process), so `~/.dsh/memory` works under any session file policy.
 - insert:
     - id: dsh-memory
-      name: dsh-memory
+      name: '@wayzer/dsh-memory'

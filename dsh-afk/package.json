@@ -1,5 +1,5 @@
 {
-  "name": "dsh-afk",
+  "name": "@wayzer/dsh-afk",
   "version": "0.1.0",
   "description": "Reports the user's AFK state for the current session, keeps active turns interactive, and blocks questions while the user is away",
   "type": "module",
@@ -35,7 +35,10 @@
   },
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.3-alpha.3 <0.4.0"
+    "dsh": ">=0.2.3-alpha.3 <0.4.0 || ^0.4.0-rc.1"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "license": "MIT",
   "author": "way-zer",

@@ -11,4 +11,4 @@
 # configured `maxTitleBytes` and never keeps a second copy of those settings.
 - insert:
     - id: tool-session-title
-      name: dsh-tool-session-title
+      name: '@wayzer/dsh-tool-session-title'

@@ -47,7 +47,7 @@ session，会话内待办属于该 session 自己的 todo 面；因此本插件�
 ```text
 dsh-memory/
   package.json          # dsh.bundle.patch → ./cordis.patch.yml；零 dependencies
-  cordis.patch.yml      # insert 一个 row：id/name = dsh-memory
+  cordis.patch.yml      # insert 一个 row：id = dsh-memory，name = @wayzer/dsh-memory
   locale/{en,zh}.json   # Plugin Manager 显示名/描述
   icon.svg
   LICENSE               # MIT

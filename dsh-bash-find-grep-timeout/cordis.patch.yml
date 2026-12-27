@@ -8,11 +8,11 @@
 #
 #   - insert:
 #       - id: bash-find-grep-timeout
-#         name: dsh-bash-find-grep-timeout
+#         name: '@wayzer/dsh-bash-find-grep-timeout'
 #         config:
 #           timeoutMs: 10000
 #           tools: [bash]
 #           keywords: [find, grep]
 - insert:
     - id: bash-find-grep-timeout
-      name: dsh-bash-find-grep-timeout
+      name: '@wayzer/dsh-bash-find-grep-timeout'

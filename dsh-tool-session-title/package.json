@@ -1,5 +1,5 @@
 {
-  "name": "dsh-tool-session-title",
+  "name": "@wayzer/dsh-tool-session-title",
   "version": "0.2.1",
   "description": "Model-facing set_session_title tool plus deduped title context: the agent learns its session title when it starts (only if its context does not already say it) and on every later change",
   "type": "module",
@@ -26,7 +26,10 @@
   },
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.2-rc.5 <0.4.0"
+    "dsh": ">=0.2.2-rc.5 <0.4.0 || ^0.4.0-rc.1"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "license": "MIT",
   "author": "way-zer",

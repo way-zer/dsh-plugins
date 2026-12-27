@@ -1,4 +1,4 @@
-# dsh-afk
+# @wayzer/dsh-afk
 
 Makes the user's recent AFK state visible to the model and changes
 behavior accordingly.

@@ -1,4 +1,4 @@
-# dsh-tool-session-title
+# @wayzer/dsh-tool-session-title
 
 **Let the agent rename the current session through DSH's built-in title service,
 and make sure the agent can see that title.**

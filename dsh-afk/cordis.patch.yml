@@ -8,11 +8,11 @@
 #
 #   - insert:
 #       - id: afk
-#         name: dsh-afk
+#         name: '@wayzer/dsh-afk'
 #         config:
 #           activeWindowMs: 120000
 #           tabTtlMs: 90000
 #           denyAskWhenInactive: true
 - insert:
     - id: afk
-      name: dsh-afk
+      name: '@wayzer/dsh-afk'

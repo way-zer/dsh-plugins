@@ -1,4 +1,4 @@
-# dsh-bash-find-grep-timeout
+# @wayzer/dsh-bash-find-grep-timeout
 
 Caps shell commands whose `command` contains the word `find` or `grep` at
 10 seconds. When the deadline passes, the plugin aborts the tool call's signal
@@ -39,7 +39,7 @@ All fields are optional (defaults shown):
 ```yaml
 - insert:
     - id: bash-find-grep-timeout
-      name: dsh-bash-find-grep-timeout
+      name: '@wayzer/dsh-bash-find-grep-timeout'
       config:
         timeoutMs: 10000
         tools: [bash]
