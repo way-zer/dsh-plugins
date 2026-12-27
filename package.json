@@ -5,6 +5,7 @@
   "description": "A collection of DSH plugins.",
   "workspaces": [
     "dsh-afk",
+    "dsh-bash-find-grep-timeout",
     "dsh-memory",
     "dsh-tool-session-title"
   ],

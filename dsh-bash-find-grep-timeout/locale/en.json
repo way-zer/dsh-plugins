@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Bash find/grep timeout",
+    "description": "Caps shell commands that contain find or grep at 10 seconds: when the deadline passes, the command is stopped and the model gets a clear timeout error instead of waiting for a broad search. Timeout, keywords, and matched tools are configurable."
+  }
+}

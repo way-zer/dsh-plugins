@@ -1,0 +1,18 @@
+# dsh-bash-find-grep-timeout bundle patch.
+#
+# Inserts one Host plugin row. It wraps the tool registry's `tools/execute`
+# waterfall and gives matching bash calls a short deadline; it needs only
+# `ctx.tools`, so a profile without the tool registry keeps the row inactive.
+#
+# Optional config (the user patch layer wins on upgrade):
+#
+#   - insert:
+#       - id: bash-find-grep-timeout
+#         name: dsh-bash-find-grep-timeout
+#         config:
+#           timeoutMs: 10000
+#           tools: [bash]
+#           keywords: [find, grep]
+- insert:
+    - id: bash-find-grep-timeout
+      name: dsh-bash-find-grep-timeout

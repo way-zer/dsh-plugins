@@ -1,0 +1,48 @@
+{
+  "name": "dsh-bash-find-grep-timeout",
+  "version": "0.1.0",
+  "description": "Caps shell commands containing find or grep at 10 seconds and returns a clear timeout error",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": "^0.3.0-rc.4 || ^0.4.0-rc.1"
+  },
+  "license": "MIT",
+  "author": "way-zer",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "bash",
+    "timeout",
+    "find",
+    "grep"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/way-zer/dsh-plugins.git",
+    "directory": "dsh-bash-find-grep-timeout"
+  },
+  "homepage": "https://github.com/way-zer/dsh-plugins/tree/main/dsh-bash-find-grep-timeout#readme",
+  "bugs": {
+    "url": "https://github.com/way-zer/dsh-plugins/issues"
+  }
+}
