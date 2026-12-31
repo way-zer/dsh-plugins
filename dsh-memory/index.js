@@ -90,21 +90,29 @@ const GUIDANCE_BODY = [
   "recipes. It is not a cross-session TODO list and not progress logging — each task keeps its own",
   "session, and in-session tasks belong to that session's todo list.",
   "",
-  "Workflow: **while working, record experience in the daily journal** — append the decisions,",
-  "findings, evidence paths and lessons of the day to `daily/<date>.md` (`memory_write`, mode",
-  "`append`). **When a task wraps up and the user is satisfied, take the time to consolidate**: promote",
+  "Workflow: **while working, record experience in the daily journal** — add the decisions,",
+  "findings, evidence paths and lessons of the day to `daily/<date>.md` with `memory_write`",
+  "(one `## <entry>` section per entry; `mode` defaults to `append`). **When a task wraps up and",
+  "the user is satisfied, take the time to consolidate**: promote",
   "the durable entries into topic files + one index line each, and drop what no longer matters.",
   "Do not restructure memory mid-task; keep `MEMORY.md` free of pending items.",
   "",
-  "- `memory_write` **requires an explicit `mode`** on every call: `replace` overwrites the whole",
-  "  file, `append` adds the block to the end. There is no default; a call without `mode` is refused.",
+  "- `memory_write` writes ONE Markdown section, not a whole file: `section` is required (a heading",
+  "  line such as `## Title`, or its bare title). A section is its heading line plus its own body,",
+  "  ending just before the next heading of any level; nested headings are separate sections.",
+  "  `mode: \"append\"` (the default) appends to that section's body, or creates the section at the",
+  "  end of the file when it does not exist (creating the file when needed); `mode: \"replace\"`",
+  "  replaces an existing section's body, keeps its heading line, and fails when the section is",
+  "  missing. `content` is the section body, without its heading line.",
   "",
   "Maintaining it:",
   "1. Before recording something, check the injected index and read the matching topic file with",
   "   `memory_read` (or use `memory_search`). Do not rely on the generic `read` / `grep` tools for",
   "   memory in a remote Session: they run on the Session's execution host, not the Host memory dir.",
-  "2. New topic: `memory_write` the topic file, then `memory_edit` `MEMORY.md` to add ONE index line.",
-  "3. Existing topic: `memory_edit` the topic file; keep the index summary accurate.",
+  "2. New topic: `memory_write` its first section (`section: \"# <title>\"`), then add ONE index line",
+  "   under the right heading of `MEMORY.md` with `memory_write` (`section` + `mode: \"append\"`).",
+  "3. Existing topic: update the matching section with `memory_write` (`mode: \"replace\"` to rewrite",
+  "   its body, default `append` to add to it); keep the index summary accurate.",
   "4. Removed or merged topic: `memory_delete` the topic file and `memory_edit` its index line away.",
   "5. Write durable facts, decisions, preferences and lessons; not turn-by-turn narration.",
   "6. When the user says \"remember this\", update the memory immediately in this session.",
@@ -399,6 +407,14 @@ function defineMemoryTool(spec) {
  */
 function registerTools(ctx, config, store) {
   const tools = []
+  /** Serialize best-effort jj snapshots from this process; failures never surface. */
+  let snapshotQueue = Promise.resolve()
+  function triggerJjSnapshot() {
+    snapshotQueue = snapshotQueue
+      .then(() => core.snapshotMemory(config.dir, { timeoutMs: 5000 }))
+      .then(() => undefined, () => undefined)
+    return snapshotQueue
+  }
 
   // --- memory_read --------------------------------------------------------
   tools.push(
@@ -450,13 +466,21 @@ function registerTools(ctx, config, store) {
     defineMemoryTool({
       name: "memory_write",
       description: [
-        "Create, replace or append one memory file (`MEMORY.md`, a topic file such as `topic-slug.md`, a",
-        "file in a subdirectory, or a daily journal entry `daily/YYYY-MM-DD.md`). Use this instead of",
+        "Write ONE Markdown section of a memory file (`MEMORY.md`, a topic file such as `topic-slug.md`,",
+        "a subdirectory file, or a daily journal entry `daily/YYYY-MM-DD.md`). Use this instead of",
         "`write` for memory: the tool runs inside the plugin, so it works in every session even when the",
-        "session's file sandbox forbids writes outside the workspace. `content` is the Markdown text; to",
-        "read memory use `memory_read` or `memory_search`, and to change part of a file use `memory_edit`.",
-        "`mode` is required on every call: `replace` overwrites the whole file, `append` adds the block",
-        "to the end. There is no implicit default.",
+        "session's file sandbox forbids writes outside the workspace.",
+        "`section` is required: a heading line (`## Title`, fixing the level) or a bare title (matched",
+        "at any level; ambiguous matches are refused). A section is its heading line plus its own body,",
+        "ending just before the next heading of ANY level, so nested headings are separate sections and",
+        "editing one section never touches the rest of the file.",
+        "`mode` is optional and defaults to `append`: `append` appends `content` to that section's body,",
+        "or creates the section at the end of the file when missing (creating the file when needed);",
+        "`replace` replaces an existing section's body, keeps its heading line, and fails when the",
+        "section is missing. `content` is the section body WITHOUT the heading line. New sections",
+        "without a level prefix default to `#` in a new/headingless file and `##` otherwise.",
+        "Use `memory_edit` for exact-text changes inside a section, and `memory_read` / `memory_search`",
+        "to inspect memory first.",
       ].join("\n"),
       parameters: {
         type: "object",
@@ -466,40 +490,58 @@ function registerTools(ctx, config, store) {
             type: "string",
             description: "File name relative to the memory directory, e.g. `MEMORY.md`, `topic-slug.md`, or `daily/2026-10-23.md` (Markdown only)",
           },
-          content: { type: "string", description: "Markdown content: the complete file, or the block to append" },
+          section: {
+            type: "string",
+            description: "Required. Markdown heading line (`## Title`) or bare title; selects the section being written",
+          },
+          content: { type: "string", description: "Markdown body of the section, without its heading line" },
           mode: {
             type: "string",
             enum: ["replace", "append"],
-            description: "Required. `replace` atomically overwrites the whole file; `append` adds the block to the end (natural for daily journal entries)",
+            description: "Optional. `append` (default) adds to the section's body or creates a missing section; `replace` replaces an existing section's body (heading kept)",
           },
         },
-        required: ["file", "content", "mode"],
+        required: ["file", "section", "content"],
       },
       presentCall(args) {
-        const verb = args?.mode === "append" ? "Append" : "Write"
+        const verb = args?.mode === "replace" ? "Replace" : "Write"
+        const where =
+          typeof args?.file === "string"
+            ? `${args.file}${typeof args?.section === "string" ? ` (${args.section})` : ""}`
+            : "file"
         return {
           card: "generic",
-          title: `${verb} memory: ${typeof args?.file === "string" ? args.file : "file"}`,
+          title: `${verb} memory: ${where}`,
           kind: "other",
         }
       },
       async execute(args, exec) {
         exec?.signal?.throwIfAborted?.()
-        const mode = args?.mode
+        const mode = args?.mode ?? "append"
         if (mode !== "replace" && mode !== "append") {
-          throw new Error('mode is required: use "replace" (overwrite the file) or "append" (add to the end)')
+          throw new Error('mode must be "append" (default) or "replace"')
         }
-        const append = mode === "append"
-        const result = core.writeMemoryFile(config.dir, args?.file, args?.content, { append })
+        const result = core.writeMemoryFile(config.dir, args?.file, args?.section, args?.content, { mode })
         store.markDirty("memory_write")
-        const verb = append ? "Appended to" : result.created ? "Created" : "Updated"
+        await triggerJjSnapshot()
         const size = core.formatBytes(result.size)
         const lines = `${result.lines} line${result.lines === 1 ? "" : "s"}`
-        const detail = result.created
-          ? `${size}, ${lines}`
-          : append
-            ? `+${core.formatBytes(result.bytes)}, file ${core.formatBytes(result.previousBytes)} -> ${size}, ${result.previousLines} -> ${lines}`
-            : `${size}, ${lines} (was ${core.formatBytes(result.previousBytes)})`
+        const delta = result.size - result.previousBytes
+        const changed = `${delta >= 0 ? "+" : ""}${core.formatBytes(Math.abs(delta))}`
+        const verb =
+          result.action === "created-file"
+            ? `Created ${result.rel} with section ${JSON.stringify(result.section.heading)}`
+            : result.action === "created-section"
+              ? `Added section ${JSON.stringify(result.section.heading)} to ${result.rel}`
+              : result.action === "replaced-section"
+                ? `Replaced section ${JSON.stringify(result.section.heading)} in ${result.rel}`
+                : `Appended to section ${JSON.stringify(result.section.heading)} in ${result.rel}`
+        const detail =
+          result.action === "replaced-section"
+            ? `${size}, ${lines} (was ${core.formatBytes(result.previousBytes)})`
+            : result.created
+              ? `${size}, ${lines}`
+              : `${changed}, file ${core.formatBytes(result.previousBytes)} -> ${size}, ${result.previousLines} -> ${lines}`
         // Report the file's state, not the caller's own text: the block just
         // written is already known, the shape of the resulting file is not.
         const shape = [
@@ -509,7 +551,7 @@ function registerTools(ctx, config, store) {
             : "no headings",
         ].join(" · ")
         return {
-          text: `${verb} ${result.rel}: ${detail}.\n${shape}`,
+          text: `${verb}: ${detail}.\n${shape}`,
         }
       },
     }),
@@ -552,6 +594,7 @@ function registerTools(ctx, config, store) {
           replaceAll: args?.replaceAll === true,
         })
         store.markDirty("memory_edit")
+        await triggerJjSnapshot()
         return {
           text: `Edited ${result.rel}: ${result.replaced} replacement${result.replaced === 1 ? "" : "s"}. File: ${core.formatBytes(result.previousBytes)} -> ${core.formatBytes(result.bytes)}.`,
         }
@@ -591,6 +634,7 @@ function registerTools(ctx, config, store) {
         exec?.signal?.throwIfAborted?.()
         const result = core.deleteMemoryFile(config.dir, args?.file)
         store.markDirty("memory_delete")
+        await triggerJjSnapshot()
         return {
           text: `Deleted ${result.rel} (${core.formatBytes(result.bytes)}). If it was indexed, remove its line from MEMORY.md with memory_edit.`,
         }
@@ -675,7 +719,8 @@ function registerTools(ctx, config, store) {
           `- runtime context order: ${config.contextOrder}`,
           `- system-prompt section order: ${config.sectionOrder}`,
           "",
-          "Write `MEMORY.md`, topic files and `daily/` journal entries with `memory_write` / `memory_edit`",
+          "Write sections of `MEMORY.md`, topic files and `daily/` journal entries with `memory_write`",
+          "(section-scoped; `mode: append` default, or `replace`), or use `memory_edit` for exact text",
           "(plugin-owned, so the session file sandbox does not block them); keep MEMORY.md as the index and",
           "the journal for entries with long-term value.",
         )

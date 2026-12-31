@@ -130,7 +130,8 @@ describe("dsh-memory plugin — legacy snapshot: stable", () => {
       assert.equal(typeof tool.execute, "function")
       assert.equal(typeof tool.output.render, "function")
     }
-    assert.deepEqual(fake.tools.get("memory_write").parameters.required, ["file", "content", "mode"])
+    assert.deepEqual(fake.tools.get("memory_write").parameters.required, ["file", "section", "content"])
+    assert.deepEqual(fake.tools.get("memory_write").parameters.properties.mode.enum, ["replace", "append"])
   })
 
   it("declares every tool independent of the Session's execution host", () => {
@@ -140,9 +141,8 @@ describe("dsh-memory plugin — legacy snapshot: stable", () => {
   })
 
   it("reads memory files through the Host-side read tool with line windows", async () => {
-    const write = fake.tools.get("memory_write")
     const read = fake.tools.get("memory_read")
-    await write.execute({ file: "lines.md", mode: "replace", content: "one\ntwo\nthree\nfour\n" }, exec)
+    fs.writeFileSync(path.join(dir, "lines.md"), "one\ntwo\nthree\nfour\n")
 
     const all = await read.execute({ file: "lines.md" }, exec)
     assert.match(all.text, /^lines\.md \(lines 1-4 of 4\)/)
@@ -169,45 +169,62 @@ describe("dsh-memory plugin — legacy snapshot: stable", () => {
     const write = fake.tools.get("memory_write")
     const edit = fake.tools.get("memory_edit")
 
-    const topic = await write.execute({ file: "pnpm.md", mode: "replace", content: "# pnpm\n\nalways pnpm, never npm\n" }, exec)
-    assert.match(topic.text, /Created pnpm\.md/)
-    assert.equal(fs.readFileSync(path.join(dir, "pnpm.md"), "utf8"), "# pnpm\n\nalways pnpm, never npm\n")
+    const topic = await write.execute({ file: "pnpm.md", section: "# pnpm", content: "always pnpm, never npm" }, exec)
+    assert.match(topic.text, /Created pnpm\.md with section "# pnpm"/)
+    assert.equal(fs.readFileSync(path.join(dir, "pnpm.md"), "utf8"), "# pnpm\nalways pnpm, never npm\n")
 
-    const index = await write.execute({ file: "MEMORY.md", mode: "replace", content: "# Memory index\n\n## Preferences\n" }, exec)
-    assert.match(index.text, /Created MEMORY\.md/)
+    const index = await write.execute({ file: "MEMORY.md", section: "# Memory index", content: "Index of topics." }, exec)
+    assert.match(index.text, /Created MEMORY\.md with section "# Memory index"/)
 
-    const added = await edit.execute(
-      { file: "MEMORY.md", oldText: "## Preferences\n", newText: "## Preferences\n- [[pnpm]] — always pnpm #preference\n" },
+    const added = await write.execute(
+      { file: "MEMORY.md", section: "## Preferences", content: "- [[pnpm]] — always pnpm #preference" },
       exec,
     )
-    assert.match(added.text, /Edited MEMORY\.md: 1 replacement/)
+    assert.match(added.text, /Added section "## Preferences" to MEMORY\.md/)
+    const replaced = await write.execute(
+      { file: "MEMORY.md", section: "## Preferences", content: "- [[pnpm]] — always pnpm #preference\n- [[git]] — jj", mode: "replace" },
+      exec,
+    )
+    assert.match(replaced.text, /Replaced section "## Preferences" in MEMORY\.md/)
 
     const context = fake.contexts[0].text()
-    assert.match(context, /\[\[pnpm\]\] — always pnpm/)
+    assert.match(context, /\[\[pnpm\]\] — always pnpm #preference/)
+    assert.match(context, /\[\[git\]\] — jj/)
     assert.match(context, /pnpm\.md \(\d+ B, updated /)
+
+    const edited = await edit.execute({ file: "pnpm.md", oldText: "never npm", newText: "never npm or yarn" }, exec)
+    assert.match(edited.text, /Edited pnpm\.md: 1 replacement/)
   })
 
   it("rejects writes that leave the memory surface or touch pi's scratchpad", async () => {
     const write = fake.tools.get("memory_write")
-    await assert.rejects(() => write.execute({ file: "../escape.md", mode: "replace", content: "x" }, exec), /memory directory/)
-    await assert.rejects(() => write.execute({ file: path.join(dir, "abs.md"), mode: "replace", content: "x" }, exec), /relative/)
-    await assert.rejects(() => write.execute({ file: "SCRATCHPAD.md", mode: "replace", content: "x" }, exec), /pi-memory/)
-    await assert.rejects(() => write.execute({ file: "daily/notes.md", mode: "replace", content: "x" }, exec), /YYYY-MM-DD/)
-    await assert.rejects(() => write.execute({ file: "notes.txt", mode: "replace", content: "x" }, exec), /Markdown/)
-    await assert.rejects(() => write.execute({ file: "notes.md", mode: "replace" }, exec), /content is required/)
+    await assert.rejects(() => write.execute({ file: "../escape.md", section: "# X", content: "x" }, exec), /memory directory/)
+    await assert.rejects(() => write.execute({ file: path.join(dir, "abs.md"), section: "# X", content: "x" }, exec), /relative/)
+    await assert.rejects(() => write.execute({ file: "SCRATCHPAD.md", section: "# X", content: "x" }, exec), /pi-memory/)
+    await assert.rejects(() => write.execute({ file: "daily/notes.md", section: "# X", content: "x" }, exec), /YYYY-MM-DD/)
+    await assert.rejects(() => write.execute({ file: "notes.txt", section: "# X", content: "x" }, exec), /Markdown/)
+    await assert.rejects(() => write.execute({ file: "notes.md", section: "# X" }, exec), /content is required/)
   })
 
-  it("requires an explicit write mode", async () => {
+  it("requires a section and defaults mode to append", async () => {
     const write = fake.tools.get("memory_write")
+    await assert.rejects(() => write.execute({ file: "no-section.md", content: "x" }, exec), /section is required/)
+    assert.equal(fs.existsSync(path.join(dir, "no-section.md")), false)
+
+    const created = await write.execute({ file: "default-mode.md", section: "# Title", content: "first" }, exec)
+    assert.match(created.text, /Created default-mode\.md with section "# Title"/)
+    await write.execute({ file: "default-mode.md", section: "# Title", content: "second" }, exec)
+    assert.equal(fs.readFileSync(path.join(dir, "default-mode.md"), "utf8"), "# Title\nfirst\n\nsecond\n")
+
     await assert.rejects(
-      () => write.execute({ file: "no-mode.md", content: "x" }, exec),
-      /mode is required/,
+      () => write.execute({ file: "bad-mode.md", section: "# T", content: "x", mode: "overwrite" }, exec),
+      /mode must be "append" \(default\) or "replace"/,
     )
-    assert.equal(fs.existsSync(path.join(dir, "no-mode.md")), false)
+    assert.equal(fs.existsSync(path.join(dir, "bad-mode.md")), false)
   })
 
   it("deletes a topic file", async () => {
-    await fake.tools.get("memory_write").execute({ file: "gone.md", mode: "replace", content: "# gone\n" }, exec)
+    await fake.tools.get("memory_write").execute({ file: "gone.md", section: "# gone", content: "content" }, exec)
     const deleted = await fake.tools.get("memory_delete").execute({ file: "gone.md" }, exec)
     assert.match(deleted.text, /Deleted gone\.md/)
     assert.equal(fs.existsSync(path.join(dir, "gone.md")), false)
@@ -249,18 +266,31 @@ describe("dsh-memory plugin — legacy snapshot: stable", () => {
 
   it("appends daily journal entries and reports them in status", async () => {
     const write = fake.tools.get("memory_write")
-    const first = await write.execute({ file: "daily/2026-10-23.md", mode: "append", content: "## 10:00 — finding\n\nbind mounts survive packing\n" }, exec)
-    assert.match(first.text, /Appended to daily\/2026-10-23\.md/)
+    const first = await write.execute(
+      { file: "daily/2026-10-23.md", section: "## 10:00 — finding", content: "bind mounts survive packing" },
+      exec,
+    )
+    assert.match(first.text, /Created daily\/2026-10-23\.md with section "## 10:00 — finding"/)
     assert.match(first.text, /first line: "## 10:00 — finding"/)
-    const second = await write.execute({ file: "daily/2026-10-23.md", mode: "append", content: "## 11:00 — decision\n\nkeep the original layer\n" }, exec)
-    assert.match(second.text, /Appended to/)
-    // The result must show the whole file growing, not only the appended block.
-    assert.match(second.text, /\+\d+ B, file \d+ B -> \d+ B, 3 -> 6 lines/)
+    const second = await write.execute(
+      { file: "daily/2026-10-23.md", section: "## 11:00 — decision", content: "keep the original layer" },
+      exec,
+    )
+    assert.match(second.text, /Added section "## 11:00 — decision" to daily\/2026-10-23\.md/)
+    // The result must show the whole file growing, not only the added block.
+    assert.match(second.text, /\+\d+ B, file \d+ B -> \d+ B, 2 -> 5 lines/)
     assert.match(second.text, /first line: "## 10:00 — finding"/)
     assert.match(second.text, /2 headings, last: "## 11:00 — decision"/)
 
+    const third = await write.execute(
+      { file: "daily/2026-10-23.md", section: "## 10:00 — finding", content: "also note the mount order" },
+      exec,
+    )
+    assert.match(third.text, /Appended to section "## 10:00 — finding" in daily\/2026-10-23\.md/)
+
     const content = fs.readFileSync(path.join(dir, "daily", "2026-10-23.md"), "utf8")
-    assert.match(content, /bind mounts survive packing[\s\S]*keep the original layer/)
+    assert.match(content, /bind mounts survive packing\n\nalso note the mount order/)
+    assert.match(content, /## 11:00 — decision\nkeep the original layer/)
     // The journal is never injected into the snapshot.
     assert.doesNotMatch(fake.contexts[0].text(), /bind mounts survive packing/)
 
@@ -270,6 +300,29 @@ describe("dsh-memory plugin — legacy snapshot: stable", () => {
     const hit = await fake.tools.get("memory_search").execute({ query: "bind mounts" }, exec)
     assert.match(hit.text, /Found 1 of 1 matching file/)
     assert.match(hit.text, /daily\/2026-10-23\.md/)
+  })
+
+  it("snapshots the memory repo best-effort after writes, edits and deletes", async () => {
+    const write = fake.tools.get("memory_write")
+    const edit = fake.tools.get("memory_edit")
+    const remove = fake.tools.get("memory_delete")
+    const bin = path.join(dir, "bin")
+    const marker = path.join(dir, "jj-calls.txt")
+    fs.mkdirSync(bin)
+    fs.mkdirSync(path.join(dir, ".jj"))
+    fs.writeFileSync(path.join(bin, "jj"), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(marker)}\n`, { mode: 0o755 })
+    const previousPath = process.env.PATH
+    process.env.PATH = `${bin}${path.delimiter}${previousPath ?? ""}`
+    try {
+      await write.execute({ file: "snap.md", section: "# Snap", content: "body" }, exec)
+      await edit.execute({ file: "snap.md", oldText: "body", newText: "body2" }, exec)
+      await remove.execute({ file: "snap.md" }, exec)
+      const calls = fs.readFileSync(marker, "utf8").trim().split("\n")
+      assert.equal(calls.length, 3)
+      for (const call of calls) assert.match(call, /^-R .* util snapshot$/)
+    } finally {
+      process.env.PATH = previousPath
+    }
   })
 
   it("searches memory files with local find/grep", async () => {

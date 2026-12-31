@@ -23,7 +23,7 @@ design is documented in [DESIGN.md](./DESIGN.md).
 ```text
 # Session 1
 you ▸ I always use pnpm in this repo, never npm. Remember that.
-agent ▸ (memory_write mode="replace" package-manager.md, then memory_edit one line into MEMORY.md)
+agent ▸ (memory_write section="# Package manager" package-manager.md, then add one line to MEMORY.md)
         Noted in memory.
 
 # …days later, a brand-new session…
@@ -56,11 +56,12 @@ $DSH_HOME/memory/            # default: ~/.dsh/memory
 ```
 
 `[[package-manager]]` refers to `package-manager.md` in the same directory.
-Topics have no timestamps and no append-only entries: the model edits the topic
-file and keeps one accurate index line for it. Timestamped, append-only records
-go to the daily journal (`daily/YYYY-MM-DD.md`, written with
-`memory_write(mode="append")`), which is searchable and read on demand but never
-injected — and only entries with long-term value belong there.
+Topics have no timestamps and no append-only entries: the model edits the
+matching section of the topic file and keeps one accurate index line for it.
+Timestamped, append-only records go to the daily journal
+(`daily/YYYY-MM-DD.md`, one `## <entry>` section per record via
+`memory_write`), which is searchable and read on demand but never injected —
+and only entries with long-term value belong there.
 
 ## Templates
 
@@ -109,7 +110,7 @@ binaries.
 | Tool | Description |
 |------|-------------|
 | `memory_read` | Read one memory Markdown file with line numbers and an optional `offset` / `limit` line window; runs on the Host so it also works from remote execution-host Sessions |
-| `memory_write` | Create/replace (atomic) or append one memory Markdown file: `MEMORY.md`, a topic file, a subdirectory file, or a `daily/YYYY-MM-DD.md` journal entry. `mode` is required on every call — `replace` overwrites the whole file, `append` adds to the end |
+| `memory_write` | Write **one Markdown section**: `file`, `section` (a heading line `## Title` or bare title) and `content` (the section body, without the heading line) are required. `mode` defaults to `append` — append to the section body, or create the missing section (and file) at the end; `replace` rewrites an existing section's body and keeps its heading line. Sections end before the next heading of any level; the rest of the file is untouched |
 | `memory_edit` | Replace exact text in an existing memory file (one occurrence unless `replaceAll`) |
 | `memory_delete` | Delete one memory file (a removed or merged topic) |
 | `memory_search` | Local find/grep across `MEMORY.md`, topic files and past daily journals; `keyword` (all terms, case-insensitive) or `regex` mode; returns `file:line` + matching lines |
@@ -133,6 +134,17 @@ absolute paths, symlinks resolved before the containment check). Reads use
 `host: "bound"` and read the Session's selected execution host, so a remote
 Session must not use them for `~/.dsh/memory`.
 
+**Section-scoped writes.** `memory_write` never replaces a whole file. It finds
+the section by its Markdown heading: `section: "## Title"` fixes the heading
+level, a bare `"Title"` matches at any level and is refused when ambiguous.
+Writes are serialized with a per-file lock (atomic temp+rename under the lock),
+so concurrent journal appends from several sessions do not lose blocks. After
+every successful write, edit or delete, the plugin runs a **best-effort**
+`jj util snapshot` when the memory directory contains `.jj`; a missing `jj`,
+lock contention or timeout is ignored and never fails the memory operation.
+Memory files are therefore recoverable from jj history when the memory
+directory is a jj repository.
+
 **Shared directories.** In a directory shared with the sibling `pi-memory`
 agent, `SCRATCHPAD.md` belongs to pi; this plugin ignores and refuses to write it.
 In-session work items belong to that session's own todo surface, not to memory.
@@ -140,7 +152,8 @@ The daily journal (`daily/YYYY-MM-DD.md`) is an append-only running log,
 searchable and read on demand, never injected; its bar is long-term value —
 decisions, findings, evidence paths and lessons, not turn-by-turn narration.
 
-**Workflow.** While working, append the day's experience to `daily/<date>.md`.
+**Workflow.** While working, add the day's experience to `daily/<date>.md`
+(one new `## <entry>` section per record; `memory_write` defaults to `append`).
 When a task wraps up and the user is satisfied, take the time to consolidate:
 promote the durable entries into topic files plus one index line each, and drop
 what no longer matters. Memory restructuring happens at wrap-up, not mid-task.

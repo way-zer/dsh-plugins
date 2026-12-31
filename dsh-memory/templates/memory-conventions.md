@@ -9,8 +9,8 @@
 ## 写入路径
 
 - 用 `memory_write`、`memory_edit`、`memory_delete` 维护记忆；不要用通用的 `write` / `edit`（受会话文件沙箱限制，也没有 containment 与原子写）。
-- daily 一律显式 `mode: "append"`；`memory_write` 的默认 `mode` 是 `replace`，会整文件覆盖。
-- 写主题文件前先用 `read` 读全文；不确定旧文本时不要盲 replace。
+- `memory_write` 按 **section** 写：`section` 必填（标题行如 `## 标题` 或裸标题），`content` 是 section 正文（不含标题行）；`mode` 只有 `append`（默认，section 不存在则新建 section/文件）和 `replace`（替换已有 section 正文、保留标题行，section 不存在报错）。section 到下一个任意级别标题为止，文件其余部分不动。
+- 写主题文件前先读目标 section；不确定旧文本时用 `memory_edit` 做精确替换，不要凭印象 `replace`。
 - 改完记忆用 `memory_status` 看盘点；找旧结论用 `memory_search`（keyword / regex）。
 
 ## 快照语义

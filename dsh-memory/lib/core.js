@@ -24,12 +24,13 @@
  * `editMemoryFile` / `deleteMemoryFile` are that path; everything else here only
  * *reads* the directory (context injection, status, file listing).
  *
- * Only `node:fs`, `node:path` are used. The memory dir is always an explicit
- * argument, so one process can serve several memory roots.
+ * Only Node built-ins are used. The memory dir is always an explicit argument,
+ * so one process can serve several memory roots.
  *
  * @module dsh-memory/core
  */
 
+import { execFile } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
 
@@ -293,72 +294,307 @@ export function readMemoryFile(dir, relPath, { offset = 1, limit = READ_LIMITS.d
 }
 
 /**
- * Write one memory file atomically (temp file + rename in the same directory).
- * With `append`, the text is appended instead (journal entries); the write path
- * stays contained either way.
+ * A Markdown section starts at an ATX heading and ends right before the next
+ * heading of ANY level (or the end of the file). Keeping every heading block
+ * disjoint means editing one section can never consume its subsections or the
+ * rest of the file.
+ *
+ * @param {string} text
+ * @returns {Array<{ level: number, title: string, heading: string, line: number, start: number, end: number }>}
+ */
+function findSections(text) {
+	const sections = []
+	let offset = 0
+	let lineNumber = 0
+	/** @type {{ char: string, length: number } | null} */
+	let fence = null
+	while (offset < text.length) {
+		const newline = text.indexOf("\n", offset)
+		const end = newline === -1 ? text.length : newline + 1
+		const line = text.slice(offset, newline === -1 ? text.length : newline).replace(/\r$/, "")
+		lineNumber += 1
+		const fenceRun = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+		if (fence !== null) {
+			if (
+				fenceRun !== null &&
+				fenceRun[1][0] === fence.char &&
+				fenceRun[1].length >= fence.length &&
+				new RegExp(`^ {0,3}${fence.char === "`" ? "`" : "~"}{${fence.length},}[ \\t]*$`).test(line)
+			) {
+				fence = null
+			}
+			offset = end
+			continue
+		}
+		if (fenceRun !== null) {
+			fence = { char: fenceRun[1][0], length: fenceRun[1].length }
+			offset = end
+			continue
+		}
+		const heading = /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*$/.exec(line)
+		if (heading !== null) {
+			sections.push({
+				level: heading[1].length,
+				title: heading[2].trim(),
+				heading: line.trimStart(),
+				line: lineNumber,
+				start: offset,
+				end,
+			})
+		}
+		offset = end
+	}
+	return sections
+}
+
+/**
+ * Parse a `section` argument: either a heading line (`## Title`, which also
+ * fixes the level) or a bare title (matched at any level).
+ *
+ * @param {unknown} value
+ * @returns {{ title: string, level: number | null } | null}
+ */
+function parseSectionLocator(value) {
+	if (typeof value !== "string") return null
+	const raw = value.trim()
+	if (!raw) return null
+	const heading = /^(#{1,6})[ \t]+(.+?)[ \t]*$/.exec(raw)
+	if (heading !== null) return { title: heading[2].trim(), level: heading[1].length }
+	if (/^#+$/.test(raw)) return null
+	return { title: raw, level: null }
+}
+
+/** @param {string} text @param {{title: string, level: number | null}} locator */
+function matchSections(text, locator) {
+	return findSections(text).filter(
+		(section) => section.title === locator.title && (locator.level === null || section.level === locator.level),
+	)
+}
+
+/** @param {Array<{line:number, heading:string}>} matches @param {string} rel @param {string} locator */
+function ambiguousSectionMessage(matches, rel, locator) {
+	const listed = matches.map((section) => `line ${section.line}: ${section.heading}`).join("; ")
+	return `section ${JSON.stringify(locator)} is ambiguous in ${rel} (${listed}); include the heading level (e.g. "## Title") or make it unique`
+}
+
+/** @param {string} content @returns {string} content normalized to end with one newline (or empty) */
+function normalizedSectionBody(content) {
+	const text = content.replace(/\r\n/g, "\n")
+	if (!text.trim()) return ""
+	return `${text.replace(/\n+$/, "")}\n`
+}
+
+/**
+ * Render a body for a section, adding the blank line before the next heading.
+ * @param {string} body normalized body
+ * @param {boolean} hasNext
+ * @returns {string}
+ */
+function bodyForSlot(body, hasNext) {
+	if (!body) return ""
+	if (!hasNext) return body.endsWith("\n") ? body : `${body}\n`
+	return `${body.replace(/\n+$/, "")}\n\n`
+}
+
+/**
+ * Replace or append inside one existing section, keeping its heading line and
+ * every other byte of the file unchanged.
+ *
+ * @param {string} text
+ * @param {{ start: number, end: number }} section
+ * @param {string} content
+ * @param {"append" | "replace"} mode
+ * @param {boolean} hasNext
+ * @returns {string}
+ */
+function rewriteSectionBody(text, section, content, mode, hasNext) {
+	const hasHeadingNewline = section.end > section.start && text[section.end - 1] === "\n"
+	const bodyStart = section.end
+	const bodyEnd = hasNext ? findNextSectionStart(text, section) : text.length
+	const currentBody = text.slice(bodyStart, bodyEnd)
+	const addition = normalizedSectionBody(content)
+	let nextBody
+	if (mode === "replace") {
+		nextBody = bodyForSlot(addition, hasNext)
+	} else if (!addition) {
+		nextBody = currentBody
+	} else if (!currentBody.trim()) {
+		nextBody = bodyForSlot(addition, hasNext)
+	} else {
+		const merged = `${currentBody.replace(/\n+$/, "")}\n\n${addition}`
+		nextBody = bodyForSlot(merged, hasNext)
+	}
+	const lead = !hasHeadingNewline && nextBody ? "\n" : ""
+	return `${text.slice(0, bodyStart)}${lead}${nextBody}${text.slice(bodyEnd)}`
+}
+
+/**
+ * Find the start of the heading that follows this section (flat blocks).
+ * @param {string} text
+ * @param {{ start: number }} section
+ * @returns {number}
+ */
+function findNextSectionStart(text, section) {
+	const all = findSections(text)
+	for (const candidate of all) {
+		if (candidate.start > section.start) return candidate.start
+	}
+	return text.length
+}
+
+/**
+ * Add a new section at the end of the file (creating the file if needed).
+ *
+ * @param {string} text existing text (empty for a new file)
+ * @param {string} headingLine
+ * @param {string} content
+ * @returns {string}
+ */
+function appendNewSection(text, headingLine, content) {
+	const body = bodyForSlot(normalizedSectionBody(content), false)
+	const block = `${headingLine}\n${body}`
+	if (!text.trim()) return block
+	return `${text.replace(/\n+$/, "")}\n\n${block}`
+}
+
+/**
+ * Wait for the per-file write lock (a hidden `.lock` next to the file).
+ * @param {string} file
+ * @param {() => any} callback
+ * @returns {any}
+ */
+function withFileLock(file, callback) {
+	const directory = path.dirname(file)
+	fs.mkdirSync(directory, { recursive: true })
+	const lock = path.join(directory, `.${path.basename(file)}.memory.lock`)
+	const deadline = Date.now() + 5000
+	let fd
+	while (fd === undefined) {
+		try {
+			fd = fs.openSync(lock, "wx")
+		} catch (error) {
+			if (error?.code !== "EEXIST") throw error
+			try {
+				if (Date.now() - fs.statSync(lock).mtimeMs > 30000) fs.rmSync(lock, { force: true })
+			} catch {
+				// Another process removed the stale lock first.
+			}
+			if (Date.now() > deadline) {
+				throw new MemoryFileError(`timed out waiting for the write lock on ${path.basename(file)}; another session may be writing it`)
+			}
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 + Math.floor(Math.random() * 15))
+		}
+	}
+	try {
+		fs.writeSync(fd, `${process.pid} ${Date.now()}\n`)
+		return callback()
+	} finally {
+		try {
+			fs.closeSync(fd)
+		} catch {
+			// The callback result is the one worth reporting.
+		}
+		fs.rmSync(lock, { force: true })
+	}
+}
+
+/**
+ * Write one Markdown section of a memory file. `section` is required: either a
+ * heading line (`## Title`) or a bare title. With `mode: "append"` (default),
+ * content is appended to that section's body; a missing section is created at
+ * the end of the file (creating the file itself when needed). With
+ * `mode: "replace"`, that section's body is replaced, keeping its heading line;
+ * a missing section is an error. The file outside the targeted section is
+ * preserved.
  *
  * @param {string} dir memory root
  * @param {unknown} relPath file name relative to `dir`
- * @param {unknown} content complete new file content, or the block to append
- * @param {{ append?: boolean }} [options]
- * @returns {{ rel: string, abs: string, bytes: number, created: boolean, previousBytes: number, size: number, lines: number, previousLines: number, firstLine: string, headings: number, lastHeading: string }}
- * @throws {MemoryFileError} for an invalid file name or content
+ * @param {unknown} sectionMarkdown heading line or title
+ * @param {unknown} content Markdown content for the section body
+ * @param {{ mode?: "append" | "replace" }} [options]
+ * @returns {{ rel: string, abs: string, action: string, section: { heading: string, title: string, level: number, line: number | null }, bytes: number, created: boolean, previousBytes: number, size: number, lines: number, previousLines: number, firstLine: string, headings: number, lastHeading: string }}
+ * @throws {MemoryFileError} for an invalid file name, section, mode or content
  */
-export function writeMemoryFile(dir, relPath, content, { append = false } = {}) {
-	if (typeof content !== "string") throw new MemoryFileError("content is required and must be a string")
-	const { file, rel } = resolveMemoryFile(dir, relPath)
-	let previous = null
-	try {
-		previous = fs.statSync(file)
-	} catch {
-		previous = null
+export function writeMemoryFile(dir, relPath, sectionMarkdown, content, { mode = "append" } = {}) {
+	if (mode !== "append" && mode !== "replace") {
+		throw new MemoryFileError('mode must be "append" (default) or "replace"')
 	}
-	if (previous !== null && !previous.isFile()) throw new MemoryFileError(`${rel} is not a regular file`)
-	if (append) {
-		fs.mkdirSync(path.dirname(file), { recursive: true })
-		const current = readFileSafe(file)
-		const prefix = current !== null && current.length > 0 && !current.endsWith("\n") ? "\n" : ""
-		const block = content.endsWith("\n") ? content : `${content}\n`
-		const data = `${prefix}${block}`
-		const beforeBytes = previous?.size ?? 0
-		fs.appendFileSync(file, data, "utf8")
-		const afterBytes = statSafe(file)?.size ?? beforeBytes + Buffer.byteLength(data, "utf8")
-		// An append can never shrink a file. If it did, the write landed on a
-		// different inode (a concurrent replace renamed over this path) or the
-		// tail was lost. Put the previous text back and fail loudly instead of
-		// silently losing memory; the caller can then retry or investigate.
-		if (current !== null && afterBytes < beforeBytes) {
-			const recovered = `${current}${data}`
-			writeFileAtomic(file, recovered)
-			throw new MemoryFileError(
-				`append to ${rel} lost existing content (${formatBytes(beforeBytes)} -> ${formatBytes(afterBytes)}); ` +
-					`restored the file (${formatBytes(Buffer.byteLength(recovered, "utf8"))}). ` +
-					"Check for a concurrent writer (memory panel, another session or another machine).",
-			)
+	if (typeof sectionMarkdown !== "string" || !sectionMarkdown.trim()) {
+		throw new MemoryFileError("section is required: a Markdown heading such as `## Title` (or its title)")
+	}
+	if (typeof content !== "string") throw new MemoryFileError("content is required and must be a string")
+	const locator = parseSectionLocator(sectionMarkdown)
+	if (locator === null) throw new MemoryFileError(`invalid section ${JSON.stringify(sectionMarkdown)}: pass a Markdown heading or title`)
+	const { file, rel } = resolveMemoryFile(dir, relPath)
+
+	return withFileLock(file, () => {
+		let previous = null
+		try {
+			previous = fs.statSync(file)
+		} catch {
+			previous = null
 		}
+		if (previous !== null && !previous.isFile()) throw new MemoryFileError(`${rel} is not a regular file`)
+		const current = previous === null ? null : fs.readFileSync(file, "utf8")
+		const matches = current === null ? [] : matchSections(current, locator)
+		if (matches.length > 1) throw new MemoryFileError(ambiguousSectionMessage(matches, rel, sectionMarkdown.trim()))
+		const matched = matches[0] ?? null
+		let next
+		let action
+		let resolvedHeading
+		let resolvedLevel
+		if (mode === "replace") {
+			if (current === null) {
+				throw new MemoryFileError(`cannot replace section ${JSON.stringify(sectionMarkdown.trim())} in ${rel}: the file does not exist; use mode "append" to create it`)
+			}
+			if (matched === null) {
+				throw new MemoryFileError(`section ${JSON.stringify(sectionMarkdown.trim())} was not found in ${rel}; use mode "append" to add it`)
+			}
+			next = rewriteSectionBody(current, matched, content, "replace", hasSectionAfter(current, matched))
+			action = "replaced-section"
+			resolvedHeading = matched.heading
+			resolvedLevel = matched.level
+		} else if (matched !== null) {
+			next = rewriteSectionBody(current, matched, content, "append", hasSectionAfter(current, matched))
+			action = "appended-section"
+			resolvedHeading = matched.heading
+			resolvedLevel = matched.level
+		} else {
+			const level = locator.level ?? (current === null || findSections(current).length === 0 ? 1 : 2)
+			resolvedHeading = `${"#".repeat(level)} ${locator.title}`
+			resolvedLevel = level
+			next = appendNewSection(current ?? "", resolvedHeading, content)
+			action = current === null ? "created-file" : "created-section"
+		}
+		writeFileAtomic(file, next)
 		return {
 			rel,
 			abs: file,
-			bytes: Buffer.byteLength(block, "utf8"),
-			created: previous === null,
-			previousBytes: beforeBytes,
-			size: afterBytes,
-			...fileStats(`${current ?? ""}${data}`),
-			previousLines: fileStats(current ?? "").lines,
+			action,
+			section: {
+				heading: resolvedHeading,
+				title: locator.title,
+				level: resolvedLevel,
+				line: matched?.line ?? null,
+			},
+			bytes: Buffer.byteLength(normalizedSectionBody(content), "utf8"),
+			created: current === null,
+			previousBytes: previous?.size ?? 0,
+			size: Buffer.byteLength(next, "utf8"),
+			...fileStats(next),
+			previousLines: current === null ? 0 : fileStats(current).lines,
 		}
-	}
-	fs.mkdirSync(path.dirname(file), { recursive: true })
-	writeFileAtomic(file, content)
-	return {
-		rel,
-		abs: file,
-		bytes: Buffer.byteLength(content, "utf8"),
-		created: previous === null,
-		previousBytes: previous?.size ?? 0,
-		size: Buffer.byteLength(content, "utf8"),
-		...fileStats(content),
-		previousLines: null,
-	}
+	})
+}
+
+/**
+ * Whether another heading follows this section (flat-block model).
+ * @param {string} text
+ * @param {{ start: number }} section
+ * @returns {boolean}
+ */
+function hasSectionAfter(text, section) {
+	return findSections(text).some((candidate) => candidate.start > section.start)
 }
 
 /**
@@ -427,39 +663,47 @@ export function editMemoryFile(dir, relPath, oldText, newText, { replaceAll = fa
 	const { file, rel } = resolveMemoryFile(dir, relPath)
 	if (typeof oldText !== "string" || oldText === "") throw new MemoryFileError("oldText is required and must be a non-empty string")
 	if (typeof newText !== "string") throw new MemoryFileError("newText is required and must be a string")
-	const current = readFileSafe(file)
-	if (current === null) throw new MemoryFileError(`cannot edit ${rel}: the file does not exist; create it with memory_write first`)
+	return withFileLock(file, () => {
+		const current = readFileSafe(file)
+		if (current === null) throw new MemoryFileError(`cannot edit ${rel}: the file does not exist; create it with memory_write first`)
 
-	const positions = []
-	let from = 0
-	while (true) {
-		const at = current.indexOf(oldText, from)
-		if (at === -1) break
-		positions.push(at)
-		from = at + oldText.length
-	}
-	if (positions.length === 0) throw new MemoryFileError(`oldText was not found in ${rel}; read the file and match its exact text`)
-	if (positions.length > 1 && !replaceAll) {
-		throw new MemoryFileError(`oldText occurs ${positions.length} times in ${rel}; pass replaceAll=true or include more surrounding text`)
-	}
-
-	let next
-	if (replaceAll) {
-		const parts = []
-		let cursor = 0
-		for (const at of positions) {
-			parts.push(current.slice(cursor, at), newText)
-			cursor = at + oldText.length
+		const positions = []
+		let from = 0
+		while (true) {
+			const at = current.indexOf(oldText, from)
+			if (at === -1) break
+			positions.push(at)
+			from = at + oldText.length
 		}
-		parts.push(current.slice(cursor))
-		next = parts.join("")
-	} else {
-		const at = positions[0]
-		next = current.slice(0, at) + newText + current.slice(at + oldText.length)
-	}
+		if (positions.length === 0) throw new MemoryFileError(`oldText was not found in ${rel}; read the file and match its exact text`)
+		if (positions.length > 1 && !replaceAll) {
+			throw new MemoryFileError(`oldText occurs ${positions.length} times in ${rel}; pass replaceAll=true or include more surrounding text`)
+		}
 
-	const written = writeMemoryFile(dir, relPath, next)
-	return { rel: written.rel, abs: written.abs, replaced: positions.length, bytes: written.bytes, previousBytes: written.previousBytes }
+		let next
+		if (replaceAll) {
+			const parts = []
+			let cursor = 0
+			for (const at of positions) {
+				parts.push(current.slice(cursor, at), newText)
+				cursor = at + oldText.length
+			}
+			parts.push(current.slice(cursor))
+			next = parts.join("")
+		} else {
+			const at = positions[0]
+			next = current.slice(0, at) + newText + current.slice(at + oldText.length)
+		}
+
+		writeFileAtomic(file, next)
+		return {
+			rel,
+			abs: file,
+			replaced: positions.length,
+			bytes: Buffer.byteLength(next, "utf8"),
+			previousBytes: Buffer.byteLength(current, "utf8"),
+		}
+	})
 }
 
 /**
@@ -472,15 +716,50 @@ export function editMemoryFile(dir, relPath, oldText, newText, { replaceAll = fa
  */
 export function deleteMemoryFile(dir, relPath) {
 	const { file, rel } = resolveMemoryFile(dir, relPath)
-	let stat
+	return withFileLock(file, () => {
+		let stat
+		try {
+			stat = fs.statSync(file)
+		} catch {
+			throw new MemoryFileError(`cannot delete ${rel}: the file does not exist`)
+		}
+		if (!stat.isFile()) throw new MemoryFileError(`${rel} is not a regular file`)
+		fs.unlinkSync(file)
+		return { rel, abs: file, bytes: stat.size }
+	})
+}
+
+/**
+ * Best-effort snapshot of the memory directory's Jujutsu working copy. The
+ * memory directory may be a jj repo; when it is, every plugin write schedules
+ * this so changes become recoverable. Missing `jj`, a non-jj directory, lock
+ * contention or a timeout never fail the memory operation.
+ *
+ * @param {string} dir memory root
+ * @param {{ jj?: string, timeoutMs?: number }} [options]
+ * @returns {Promise<{ attempted: boolean, ok: boolean, reason?: string, error?: string }>}
+ */
+export async function snapshotMemory(dir, { jj = "jj", timeoutMs = 10000 } = {}) {
+	let root
 	try {
-		stat = fs.statSync(file)
-	} catch {
-		throw new MemoryFileError(`cannot delete ${rel}: the file does not exist`)
+		if (!fs.existsSync(path.join(dir, ".jj"))) return { attempted: false, ok: true, reason: "no-jj" }
+		root = fs.realpathSync(dir)
+	} catch (error) {
+		return { attempted: false, ok: true, reason: "no-jj", error: error instanceof Error ? error.message : String(error) }
 	}
-	if (!stat.isFile()) throw new MemoryFileError(`${rel} is not a regular file`)
-	fs.unlinkSync(file)
-	return { rel, abs: file, bytes: stat.size }
+	try {
+		await new Promise((resolve, reject) => {
+			execFile(
+				jj,
+				["-R", root, "util", "snapshot"],
+				{ cwd: root, timeout: timeoutMs, windowsHide: true },
+				(error) => (error ? reject(error) : resolve(undefined)),
+			)
+		})
+		return { attempted: true, ok: true }
+	} catch (error) {
+		return { attempted: true, ok: false, error: error instanceof Error ? error.message : String(error) }
+	}
 }
 
 // ---------------------------------------------------------------------------

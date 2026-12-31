@@ -11,9 +11,24 @@ All notable changes to `dsh-memory` are recorded here. The format follows
 - `memory_read`: read one memory Markdown file with line numbers and an optional
   `offset` / `limit` window. It runs on the Host and stays callable from remote
   execution-host Sessions.
+- Per-file write lock (`.memory.lock` beside the target) around section writes,
+  exact edits and deletes, so concurrent `memory_write` appends from several
+  sessions no longer lose blocks.
+- Best-effort `jj util snapshot` after every successful `memory_write`,
+  `memory_edit` or `memory_delete` when the memory directory contains `.jj`.
+  Missing `jj`, lock contention and timeouts are ignored; the memory operation
+  still succeeds.
 
 ### Changed
 
+- **Breaking:** `memory_write` is now **section-scoped**, not file-scoped.
+  `file`, `section` and `content` are required; `section` is a Markdown heading
+  line (`## Title`, fixes the level) or a bare title. Sections are heading
+  blocks ending before the next heading of any level; the rest of the file is
+  preserved. `mode` only accepts `append` (default) and `replace`: `append`
+  adds to the section body or creates the missing section (and file) at the
+  end; `replace` rewrites an existing section's body, keeps its heading line,
+  and errors when the section is missing. Whole-file replace/append is gone.
 - Memory guidance now directs reads to `memory_read` / `memory_search`. The
   generic `read` / `grep` tools are `host: "bound"`, so in a remote Session they
   read the execution host instead of the Host memory directory.

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Memory",
-    "description": "Index-based plain-Markdown memory: maintain MEMORY.md (the index), topic files and an optional daily journal through the plugin-owned memory_write/memory_edit/memory_delete tools (no session file sandbox), read line windows with memory_read and search locally with find/grep; the memory snapshot is injected once per context epoch, and file changes never re-inject it."
+    "description": "Index-based plain-Markdown memory: maintain MEMORY.md (the index), topic files and an optional daily journal through the plugin-owned memory_write/memory_edit/memory_delete tools (section-scoped writes, no session file sandbox), read line windows with memory_read and search locally with find/grep; best-effort jj snapshot after each change when the memory dir is a jj repo; the memory snapshot is injected once per context epoch, and file changes never re-inject it."
   }
 }

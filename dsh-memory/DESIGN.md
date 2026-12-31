@@ -24,7 +24,7 @@ session，会话内待办属于该 session 自己的 todo 面；因此本插件�
 
 四条设计原则（后续所有决策都由此推导）：
 
-1. **记忆是用户资产**：纯 Markdown、结构可读、可 git、可 grep、可手工编辑；不放进会话日志、
+1. **记忆是用户资产**：纯 Markdown、结构可读、可 git/ jj、可 grep、可手工编辑；不放进会话日志、
    不用专有存储。插件只读它，不把用户数据变成插件内部格式。
 2. **写入路径由插件持有**：`MEMORY.md` / 主题文件由插件自己的 `memory_write` /
    `memory_edit` / `memory_delete` 工具写（Host 进程里的 `node:fs`）。原因：会话文件沙箱在
@@ -34,8 +34,9 @@ session，会话内待办属于该 session 自己的 todo 面；因此本插件�
    diff 可见、可手工编辑、可 git。
 3. **索引优先**：上下文里注入索引而不是全文；细节由模型按需 `memory_read`。注入体积可控，
    模型先看到"有哪些主题"，再决定读哪个文件。
-4. **少基础设施**：零第三方依赖、无构建、无外部进程、无网络、无后台索引器；检索是本地
-   find/grep。安装即用，行为只取决于磁盘上的文件。
+4. **少基础设施**：零第三方依赖、无构建、无网络、无后台索引器；检索是本地 find/grep。
+   唯一的外部进程是记忆目录含 `.jj` 时在每次写入后 best-effort 触发的 `jj util snapshot`
+   （失败忽略，不影响写入）。安装即用，行为只取决于磁盘上的文件。
 
 背景：思路源自 pi 的 `pi-memory` 扩展，但当前实现是独立设计，不保留其外部搜索引擎、
 恢复记录和退出总结；流水日志只保留「按日 append 的 Markdown」这一点。
@@ -61,7 +62,8 @@ dsh-memory/
 
 - `index.js` 依赖 DSH 服务：`tools`、`systemPrompt`、`fs`、`agents`（`inject` 声明）。不 import
   任何宿主侧包，工具定义直接写 raw JSON Schema。
-- `lib/core.js` 与 `lib/search.js` 不依赖 DSH，只 import `node:fs` / `node:path`，可独立测试。
+- `lib/core.js` 与 `lib/search.js` 不依赖 DSH，只 import Node 内置模块（`fs` / `path` /
+  `child_process`），可独立测试。
 - 开发时 profile 可用 pnpm `link:` 安装本目录；row id `dsh-memory`，entry id 为 `include:dsh-memory`。
 
 ---
@@ -120,14 +122,29 @@ dsh-memory/
 
 ### 3.5 写入路径与 containment
 
-三个写工具实现在 `lib/core.js`：`writeMemoryFile`（`replace` 用同目录临时文件 + `rename` 原子写；
-`append` 用 `appendFileSync` 追加日志，追加后回读 `size` 校验文件没有变小——变小说明写入落在被
-并发 `replace` 换掉的原 inode 上，此时把「旧内容 + 本次追加」原子写回并报错，绝不静默丢内容）、
-`editMemoryFile`（精确文本替换，默认要求唯一匹配，`replaceAll` 才全替换）、
-`deleteMemoryFile`。工具返回**不回显调用方提交的正文**（调用方本来就知道自己写了什么），只报
-写入后的文件形态：字节/行数 before→after、首行、标题数与最后一个标题
-（`first line: … · N headings, last: …`）——既能一眼看出有没有被覆盖/写错位置，也不把追加块的
-行数误读成「文件只剩这么多」。`resolveMemoryFile(dir, relPath)` 是唯一校验入口：
+三个写工具实现在 `lib/core.js`：
+
+- `writeMemoryFile(dir, relPath, section, content, { mode })` 按 **Markdown section** 写，
+  不再有整文件写入。`section` 必填：标题行（`## Title`，限定级别）或裸标题（任意级别匹配，
+  重名则拒绝并列出候选行号）。section 从标题行起，到**下一个任意级别标题**之前结束，所以
+  各 section 互不重叠、`##` 不会吞掉其下的 `###`，文件其余部分字节不变。`mode` 只有
+  `append`（默认）与 `replace`：`append` 把正文追加到该 section 正文末尾（下一个标题之前），
+  未找到则按标题新建 section 追加到文件末尾（文件不存在则创建文件，无标题文件默认 `#`、
+  已有标题的文件默认 `##`；带 `#` 前缀则用指定级别）；`replace` 替换已有 section 的正文、
+  保留标题行，section 不存在直接报错。围栏代码块（```` ``` ````/`~~~`）里的 `#` 行不算标题。
+  文件写入走同目录隐藏锁文件 `.<name>.memory.lock`（`wx` 创建，5s 超时，30s 视为陈旧锁），
+  在锁内做读-改-写，再用同目录临时文件 + `rename` 原子替换，避免多会话并发追加丢块。
+- `editMemoryFile`（精确文本替换，默认要求唯一匹配，`replaceAll` 才全替换）、
+  `deleteMemoryFile`（锁内删除）。两者同样使用文件锁。
+- 三个工具成功后都会触发 `core.snapshotMemory(dir)`：若记忆目录含 `.jj`，执行
+  `jj -R <realpath> util snapshot`（5s 超时），串行排队、完全 best-effort——找不到 `jj`、
+  非 jj 仓库、锁冲突或超时都静默忽略，不影响工具结果。面板插件直接写文件，不在这一触发路径内。
+- 工具返回**不回显调用方提交的正文**（调用方本来就知道自己写了什么），只报写入后的文件形态：
+  动作（创建文件/section、新增 section、追加 section、替换 section，含 section 标题）、
+  字节/行数 before→after、首行、标题数与最后一个标题（`first line: … · N headings, last: …`）
+  ——既能一眼看出有没有被覆盖/写错位置，也不把追加块的行数误读成「文件只剩这么多」。
+
+`resolveMemoryFile(dir, relPath)` 是唯一校验入口：
 
 - 名字必须非空、无 NUL，必须是相对路径（拒绝绝对路径 / Windows 盘符 / UNC）；
 - 必须以 `.md` 结尾（记忆文件是 Markdown）；`SCRATCHPAD.md`（pi 所有）与 `recovery/` 等遗留目录
@@ -137,8 +154,8 @@ dsh-memory/
   写入重定向到目录外；实际写入路径用 realpath 后的根拼接，因此 `memoryDir` 本身是符号链接
   （如 `~/.dsh/memory -> /data/memory`）时也能正常工作。
 
-写失败（越界、非 `.md`、文件不存在、`oldText` 不存在或有歧义）抛 `MemoryFileError`，DSH 把
-工具异常归一化为错误结果，模型能看懂原因。
+写失败（越界、非 `.md`、缺少 section/content、非法 mode、section 不存在或有歧义、`oldText`
+不存在或有歧义、锁超时）抛 `MemoryFileError`，DSH 把工具异常归一化为错误结果，模型能看懂原因。
 
 ---
 
@@ -237,14 +254,14 @@ legacy 模式的快照由 `index.js` 的 `createSnapshotStore(config, log)` 管�
 | 工具 | 参数 | 行为 |
 |---|---|---|
 | `memory_read` | `file`、`offset`（1-based，默认 1）、`limit`（1–2000，默认 2000） | `core.readMemoryFile`：Host 侧读取带行号窗口；与写路径共用 containment；越界/缺失拒绝 |
-| `memory_write` | `file`、`content`、`mode: "replace" \| "append"`（三者均必填，无默认） | `core.writeMemoryFile`：replace 原子写、append 追加（日志）；缺 `mode` 直接拒绝；越界 / 非 `.md` / `SCRATCHPAD.md` / 非法 daily 形状拒绝 |
+| `memory_write` | `file`、`section`、`content`（三者必填）、`mode: "append" \| "replace"`（默认 `append`） | `core.writeMemoryFile`：section 级别 append/replace；append 可新建 section/文件；replace 要求 section 存在；文件锁 + 原子写；越界 / 非 `.md` / `SCRATCHPAD.md` / 非法 daily 形状拒绝 |
 | `memory_edit` | `file`、`oldText`、`newText`、`replaceAll` | `core.editMemoryFile` 精确替换；默认要求唯一匹配 |
 | `memory_delete` | `file` | `core.deleteMemoryFile` 删除一个记忆文件 |
 | `memory_search` | `query`（必填）、`mode: "keyword" \| "regex"`、`limit`(1–25，默认 8) | 调用 `lib/search.js` 的 `searchMemory`；返回命中文件、`file:line` 与命中行 |
 | `memory_status` | 无 | `core.memoryInventory` + 配置 + 搜索方式说明 |
 
 三个写工具都直接调用 `lib/core.js`（`node:fs`），故意**不**经过 `ctx.fs`：见 §5.3。写入后
-`store.markDirty(...)`，下一步注入即反映新内容。
+`store.markDirty(...)`，下一步注入即反映新内容；随后 await best-effort 的 jj snapshot（§3.5）。
 
 ### 5.1 `memory_search`（`lib/search.js`）
 
@@ -344,7 +361,8 @@ full-access 会话仍可直接用 `write` / `edit` 改记忆文件；legacy 模�
 |---|---|---|
 | 检索 | 本地 find/grep（`lib/search.js`） | 外部搜索引擎/向量检索：对"索引+十几个主题文件"的规模过重，需装 CLI/建索引/模型下载；find/grep 永远与磁盘一致、零配置。语义检索的缺口由"先看索引、按主题读文件"补足 |
 | 记忆形态 | 索引 + 主题文件 | 追加式日记：随时间膨胀、结构退化、难以人工维护；索引强制摘要+指针，控制注入体积 |
-| 流水日志 | 可选的 `daily/YYYY-MM-DD.md`（append），只收长期价值，不注入 | 完全禁止日志：很多结论先以「当天发现/证据」出现，直接进主题文件偏重；日志作为暂存区，靠搜索与 promote 收口 |
+| 流水日志 | 可选的 `daily/YYYY-MM-DD.md`（每篇一个 `##` section，append），只收长期价值，不注入 | 完全禁止日志：很多结论先以「当天发现/证据」出现，直接进主题文件偏重；日志作为暂存区，靠搜索与 promote 收口 |
+| 写入粒度 | 必填 `section`，只写一个标题块（到下一个任意级别标题为止），整文件 replace 已移除 | 整文件 replace：历史上多次误覆盖 daily（见插件记忆）；section 块互不重叠，最大影响面是一个标题块，`append` 默认也因作用域受限而安全 |
 | 写入路径 | 插件内 `memory_*` 工具（`node:fs` + containment） | agent 的文件工具：`workspace-write` 下工作区外被沙箱拒绝，`~/.dsh/memory` 无法维护（详见 §5.3）；代价是插件自己负责路径校验与原子写 |
 | 动态内容位置（默认） | `agent.inject` 一次性消息（每 context epoch 一条） | 塞进 system prompt 或每轮 runtime-context：破坏前缀稳定、会话日志堆积；inject 只在 epoch 边界投递 |
 | 动态内容位置（legacy） | `systemPrompt.context`（runtime context） | 仅显式 `snapshot: "stable" \| "per-turn"` 时保留；runtime context 由 DSH 负责持久化、去重、按变化追加 |
@@ -358,12 +376,14 @@ full-access 会话仍可直接用 `write` / `edit` 改记忆文件；legacy 模�
 ## 9. 验证
 
 - **单元**：`node --test test/core.test.js`（路径/清单/指纹/截断/上下文注入，
-  以及写工具：原子写/追加、精确替换与唯一性、删除、containment/符号链接拒绝、pi 文件拒绝、
-  daily 形状校验与 `listDailyFiles`/inventory.daily）、
+  以及写工具：section append/replace/新建、标题匹配与重名拒绝、围栏代码、默认级别、并发锁、
+  精确替换与唯一性、删除、containment/符号链接拒绝、pi 文件拒绝、daily 形状校验与
+  `listDailyFiles`/inventory.daily、`snapshotMemory` 的跳过/成功/失败 best-effort）、
   `test/search.test.js`（keyword AND、大小写、file:line、索引权重、regex、空结果、limit）。
-- **集成**：`test/integration.test.js` 用 fake Cordis context 跑真实 `apply()`：注册 5 个
-  工具且无 scratchpad 面、`memory_write`+`memory_edit` 写入后快照跟进、`mode:"append"` 写日志且
-  不注入、越界/非 `.md`/`SCRATCHPAD.md`/非法 daily 名被拒、`memory_delete` 生效、空目录也给出路径、
+- **集成**：`test/integration.test.js` 用 fake Cordis context 跑真实 `apply()`：注册 6 个
+  工具且无 scratchpad 面、`memory_write` 默认 append / replace 写入 section 后快照跟进、
+  新 section 写日志且不注入、越界/非 `.md`/`SCRATCHPAD.md`/非法 daily 名被拒、缺少 section 或
+  mode 非法被拒、写入/编辑/删除各触发一次 jj snapshot（fake `jj` 验证）、`memory_delete` 生效、空目录也给出路径、
   legacy 模式外部创建/修改文件后注入出现、`fs/observed` 只对目录内文件生效、本地搜索（含 daily）、状态盘点
   （含日志最新一篇）、卸载时注销全部注册。
 - **契约**：`scripts/check-contracts.mjs` 用已安装 harness 的 `assertSupportedJsonSchema`
@@ -372,8 +392,9 @@ full-access 会话仍可直接用 `write` / `edit` 改记忆文件；legacy 模�
   `memory_search` / `memory_status` 在任何 sandbox 档次以及 remote 执行主机会话里都应可用
   （插件读写不经过会话沙箱与执行主机）。
 - 未覆盖：真实 `workspace-write` 会话里的端到端验证（机制上不经会话沙箱，工具测试已覆盖
-  写逻辑）；多会话并发写同一文件的冲突策略（rename 原子，最后写入者胜）；大规模目录的性能
-  （设计规模为索引 + 少量主题文件）。
+  写逻辑）；真实 jj 记忆仓库的端到端 snapshot 验证（单元测试用 fake `jj` 验证调用与 best-effort，
+  `jj util snapshot` 本身的执行未在测试里跑真实仓库）；跨主机/面板直写的并发冲突（写工具间有
+  文件锁，面板有自己的 mtime 冲突检查）；大规模目录的性能（设计规模为索引 + 少量主题文件）。
 
 ---
 
@@ -384,7 +405,10 @@ full-access 会话仍可直接用 `write` / `edit` 改记忆文件；legacy 模�
 - 无语义检索：需要时先读索引再读主题文件；搜索只做词/正则匹配。
 - 写工具的权限等于 Host 进程：containment 只保证不写到记忆目录之外，不防模型在目录内
   做出质量差的编辑（记忆本来就是允许编辑的用户资产）。
-- 多会话并发写同一文件没有锁：rename 原子，最后一次写入生效。
+- 多会话经 `memory_write`/`memory_edit`/`memory_delete` 写同一文件有每文件锁；面板插件直写
+  不经这把锁（靠 mtime 冲突保护），与写工具并发时仍可能最后写入者生效。
+- jj snapshot 是 best-effort：记忆目录不是 jj 仓库、`jj` 不在 PATH、锁冲突或超时时不会留下
+  snapshot，工具结果也不报错。
 - 与 `pi-memory` 共用目录时，两边共享 `MEMORY.md`/主题文件/`daily/` 日志；pi 的 `SCRATCHPAD.md`
   不参与本插件（也不注入），pi 侧的 scratchpad 行为与 DSH 无关。
 - daily 日志不注入、不自动 promote：模型要自己把有长期价值的内容从日志提炼进主题文件；

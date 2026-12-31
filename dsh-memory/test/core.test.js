@@ -166,16 +166,37 @@ describe("context injection", () => {
 })
 
 describe("memory file writes", () => {
-  it("writes, edits and deletes memory files", () => {
+  it("creates, appends and replaces sections without touching the rest of the file", () => {
     const dir = makeDir()
 
-    const created = core.writeMemoryFile(dir, "MEMORY.md", "# Memory index\n")
+    const created = core.writeMemoryFile(dir, "MEMORY.md", "# Memory index", "The map, not the territory.")
     assert.equal(created.rel, "MEMORY.md")
+    assert.equal(created.action, "created-file")
     assert.equal(created.created, true)
-    assert.equal(created.bytes, Buffer.byteLength("# Memory index\n", "utf8"))
-    assert.equal(fs.readFileSync(path.join(dir, "MEMORY.md"), "utf8"), "# Memory index\n")
+    assert.equal(fs.readFileSync(path.join(dir, "MEMORY.md"), "utf8"), "# Memory index\nThe map, not the territory.\n")
 
-    const nested = core.writeMemoryFile(dir, "topics/pnpm.md", "# pnpm\n\nalways pnpm\n")
+    const added = core.writeMemoryFile(dir, "MEMORY.md", "## Rules", "1. first rule")
+    assert.equal(added.action, "created-section")
+    assert.equal(added.section.heading, "## Rules")
+
+    const appended = core.writeMemoryFile(dir, "MEMORY.md", "## Rules", "2. second rule")
+    assert.equal(appended.action, "appended-section")
+    assert.ok(appended.size > added.size)
+    assert.equal(
+      fs.readFileSync(path.join(dir, "MEMORY.md"), "utf8"),
+      "# Memory index\nThe map, not the territory.\n\n## Rules\n1. first rule\n\n2. second rule\n",
+    )
+
+    core.writeMemoryFile(dir, "MEMORY.md", "## Other", "keep me")
+    const replaced = core.writeMemoryFile(dir, "MEMORY.md", "## Rules", "only rule now", { mode: "replace" })
+    assert.equal(replaced.action, "replaced-section")
+    assert.equal(
+      fs.readFileSync(path.join(dir, "MEMORY.md"), "utf8"),
+      "# Memory index\nThe map, not the territory.\n\n## Rules\nonly rule now\n\n## Other\nkeep me\n",
+    )
+    assert.throws(() => core.writeMemoryFile(dir, "MEMORY.md", "## Missing", "x", { mode: "replace" }), /was not found/)
+
+    const nested = core.writeMemoryFile(dir, "topics/pnpm.md", "# pnpm", "always pnpm")
     assert.equal(nested.created, true)
     assert.equal(nested.rel, "topics/pnpm.md")
 
@@ -183,19 +204,41 @@ describe("memory file writes", () => {
     assert.equal(edited.replaced, 1)
     assert.match(fs.readFileSync(path.join(dir, "topics/pnpm.md"), "utf8"), /never npm/)
 
-    const replaced = core.writeMemoryFile(dir, "topics/pnpm.md", "# pnpm\n")
-    assert.equal(replaced.created, false)
-    assert.ok(replaced.previousBytes > 0)
-
     const deleted = core.deleteMemoryFile(dir, "topics/pnpm.md")
     assert.equal(deleted.rel, "topics/pnpm.md")
     assert.equal(fs.existsSync(path.join(dir, "topics/pnpm.md")), false)
     assert.throws(() => core.deleteMemoryFile(dir, "topics/pnpm.md"), /does not exist/)
   })
 
+  it("requires a section and a valid mode, and resolves sections by title or heading level", () => {
+    const dir = makeDir()
+    assert.throws(() => core.writeMemoryFile(dir, "x.md", "", "body"), /section is required/)
+    assert.throws(() => core.writeMemoryFile(dir, "x.md", "## X", "body", { mode: "overwrite" }), /mode must be/)
+    assert.throws(() => core.writeMemoryFile(dir, "x.md", "## X"), /content is required/)
+
+    fs.writeFileSync(path.join(dir, "x.md"), "# Title\n\n## Same\none\n\n### Same\ntwo\n\n## Next\nthree\n")
+    assert.throws(() => core.writeMemoryFile(dir, "x.md", "Same", "x"), /ambiguous/)
+    core.writeMemoryFile(dir, "x.md", "## Same", "ONE")
+    const after = fs.readFileSync(path.join(dir, "x.md"), "utf8")
+    assert.equal(after, "# Title\n\n## Same\none\n\nONE\n\n### Same\ntwo\n\n## Next\nthree\n")
+    core.writeMemoryFile(dir, "x.md", "### Same", "TWO", { mode: "replace" })
+    assert.match(fs.readFileSync(path.join(dir, "x.md"), "utf8"), /### Same\nTWO\n\n## Next/)
+
+    // Headings inside fenced code blocks are content, not sections.
+    fs.writeFileSync(path.join(dir, "fence.md"), "# T\n\n```sh\n## not a heading\n```\n\n## Real\nold\n")
+    core.writeMemoryFile(dir, "fence.md", "## Real", "new", { mode: "replace" })
+    assert.match(fs.readFileSync(path.join(dir, "fence.md"), "utf8"), /```sh\n## not a heading\n```\n\n## Real\nnew\n/)
+
+    // Plain titles choose a level: `#` in a new/headingless file, `##` otherwise.
+    core.writeMemoryFile(dir, "plain.md", "Title", "body")
+    assert.equal(core.readFileSafe(path.join(dir, "plain.md")), "# Title\nbody\n")
+    core.writeMemoryFile(dir, "plain.md", "Extra", "more")
+    assert.match(core.readFileSafe(path.join(dir, "plain.md")), /\n## Extra\nmore\n$/)
+  })
+
   it("reads memory files as line-numbered windows and stays inside the memory surface", () => {
     const dir = makeDir()
-    core.writeMemoryFile(dir, "MEMORY.md", "a\nb\nc\nd\n")
+    fs.writeFileSync(path.join(dir, "MEMORY.md"), "a\nb\nc\nd\n")
 
     const all = core.readMemoryFile(dir, "MEMORY.md")
     assert.equal(all.startLine, 1)
@@ -227,16 +270,19 @@ describe("memory file writes", () => {
 
   it("appends daily journal entries and keeps them out of the topic surface", () => {
     const dir = makeDir()
-    const first = core.writeMemoryFile(dir, "daily/2026-10-23.md", "## 10:00 — decision\n\nuse pnpm\n", { append: true })
+    const first = core.writeMemoryFile(dir, "daily/2026-10-23.md", "## 10:00 — decision", "use pnpm")
     assert.equal(first.created, true)
+    assert.equal(first.action, "created-file")
     assert.equal(first.previousBytes, 0)
-    assert.equal(first.size, Buffer.byteLength("## 10:00 — decision\n\nuse pnpm\n", "utf8"))
-    assert.equal(core.readFileSafe(path.join(dir, "daily", "2026-10-23.md")), "## 10:00 — decision\n\nuse pnpm\n")
+    assert.equal(first.size, Buffer.byteLength("## 10:00 — decision\nuse pnpm\n", "utf8"))
+    assert.equal(core.readFileSafe(path.join(dir, "daily", "2026-10-23.md")), "## 10:00 — decision\nuse pnpm\n")
 
-    const second = core.writeMemoryFile(dir, "daily/2026-10-23.md", "## 11:00 — lesson\n\nbind mounts survive pack\n", { append: true })
+    const second = core.writeMemoryFile(dir, "daily/2026-10-23.md", "## 11:00 — lesson", "bind mounts survive pack")
     assert.equal(second.created, false)
+    assert.equal(second.action, "created-section")
     assert.equal(second.previousBytes, first.size)
-    assert.equal(second.size, first.size + Buffer.byteLength("## 11:00 — lesson\n\nbind mounts survive pack\n", "utf8"))
+    const suffix = "\n## 11:00 — lesson\nbind mounts survive pack\n"
+    assert.equal(second.size, first.size + Buffer.byteLength(suffix, "utf8"))
     const content = core.readFileSafe(path.join(dir, "daily", "2026-10-23.md"))
     assert.match(content, /use pnpm[\s\S]*bind mounts survive pack/)
 
@@ -251,27 +297,27 @@ describe("memory file writes", () => {
 
   it("never drops the existing text of an appended file", () => {
     const dir = makeDir()
-    const original = "# Topic\n\n- old fact A\n- old fact B"
-    core.writeMemoryFile(dir, "topic.md", original)
-    const result = core.writeMemoryFile(dir, "topic.md", "## 2026-12-09\n\n- new fact", { append: true })
+    const original = "# Topic\n\n- old fact A\n- old fact B\n\n## Old\nold section\n"
+    fs.writeFileSync(path.join(dir, "topic.md"), original)
+    const result = core.writeMemoryFile(dir, "topic.md", "## 2026-12-09", "- new fact")
     const content = core.readFileSafe(path.join(dir, "topic.md"))
     assert.ok(content.startsWith(original), "the previous content must stay at the head of the file")
     assert.match(content, /new fact\n$/)
     assert.equal(result.previousBytes, Buffer.byteLength(original, "utf8"))
     assert.equal(result.size, Buffer.byteLength(content, "utf8"))
-    assert.equal(result.previousLines, 4)
-    assert.equal(result.lines, 7)
+    assert.equal(result.previousLines, 7)
+    assert.equal(result.lines, 10)
     assert.equal(result.firstLine, "# Topic")
   })
 
   it("keeps every block when several appends race", async () => {
     const dir = makeDir()
-    const file = path.join(dir, "daily", "2026-10-23.md")
+    core.writeMemoryFile(dir, "daily/2026-10-23.md", "## Entries", "")
     const blocks = 8
     const script = `
       import * as core from ${JSON.stringify(new URL("../lib/core.js", import.meta.url).href)}
       const [, dir, n] = process.argv
-      core.writeMemoryFile(dir, "daily/2026-10-23.md", "block-" + n + "\\n", { append: true })
+      core.writeMemoryFile(dir, "daily/2026-10-23.md", "## Entries", "block-" + n)
     `
     const run = (n) =>
       new Promise((resolve, reject) => {
@@ -282,14 +328,13 @@ describe("memory file writes", () => {
         child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`append ${n} failed: ${stderr}`))))
       })
     await Promise.all(Array.from({ length: blocks }, (_, n) => run(n)))
-    const lines = core.readFileSafe(file).trim().split("\n")
-    assert.equal(lines.length, blocks)
-    for (let n = 0; n < blocks; n += 1) assert.ok(lines.includes(`block-${n}`), `missing block-${n}`)
+    const content = core.readFileSafe(path.join(dir, "daily", "2026-10-23.md"))
+    for (let n = 0; n < blocks; n += 1) assert.ok(content.includes(`block-${n}`), `missing block-${n}`)
   })
 
   it("requires exactly one match unless replaceAll is set", () => {
     const dir = makeDir()
-    core.writeMemoryFile(dir, "x.md", "a\n(needle)\nb\n(needle)\n")
+    fs.writeFileSync(path.join(dir, "x.md"), "a\n(needle)\nb\n(needle)\n")
     assert.throws(() => core.editMemoryFile(dir, "x.md", "needle", "pin"), /occurs 2 times/)
     const all = core.editMemoryFile(dir, "x.md", "needle", "pin", { replaceAll: true })
     assert.equal(all.replaced, 2)
@@ -312,5 +357,24 @@ describe("memory file writes", () => {
     fs.symlinkSync(outside, path.join(dir, "link"))
     assert.throws(() => core.resolveMemoryFile(dir, "link/escape.md"), /resolves outside/)
     assert.equal(core.resolveMemoryFile(dir, "topic.md").rel, "topic.md")
+  })
+
+  it("best-effort snapshots the memory repo when it is a jj repository", async () => {
+    const dir = makeDir()
+    assert.deepEqual(await core.snapshotMemory(dir), { attempted: false, ok: true, reason: "no-jj" })
+
+    fs.mkdirSync(path.join(dir, ".jj"))
+    const jj = path.join(dir, "fake-jj")
+    const log = path.join(dir, "jj-args.txt")
+    fs.writeFileSync(jj, `#!/bin/sh\nprintf '%s\\n' "$*" > ${JSON.stringify(log)}\n`, { mode: 0o755 })
+    assert.deepEqual(await core.snapshotMemory(dir, { jj }), { attempted: true, ok: true })
+    assert.match(fs.readFileSync(log, "utf8"), /^-R .* util snapshot/)
+
+    const failing = path.join(dir, "failing-jj")
+    fs.writeFileSync(failing, "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+    const result = await core.snapshotMemory(dir, { jj: failing })
+    assert.equal(result.attempted, true)
+    assert.equal(result.ok, false)
+    assert.ok(result.error)
   })
 })
